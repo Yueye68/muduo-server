@@ -4,10 +4,12 @@
 
 int main() {
     //HTTP请求行格式：GET /bitejiuyeke/login?user=xiaoming&pass=123123 HTTP/1.1\r\n
-    std::string str = "GET /bitejiuyeke/login?user=xiaoming&pass=123123 HTTP/1.1";
+    std::string str = "GET /bitejiuyeke/login?user=xiaoming?&pass=123123 HTTP/1.1";
     std::smatch matches;
     //请求匹配方法 GET HEAD POST PUT DELETE ....
-    std::regex e("(GET|HEAD|POST|PUT|DELETE) .*");
+    std::regex e("(GET|HEAD|POST|PUT|DELETE) ([^?]*).*");
+    //GET|HEAD|POST|PUT|DELETE  表示匹配并提取其中任意一个字符串
+    //[^?]*    [^?]匹配非问号字符，  后边*表示0次或多次（就是匹配0-多个非？之前的字符）
 
     bool ret = std::regex_match(str, matches, e);
     if (ret == false) {
