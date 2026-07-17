@@ -21,7 +21,7 @@ class TimerTask{
             if (_canceled == false ) _task_cb(); 
             _release(); 
         } 
-        void SetRelease(const TaskFunc &cb) { _release = cb; }
+        void SetRelease(const ReleaseFunc &cb) { _release = cb; }
         uint32_t DelayTime() { return _timeout; }
         void Cancel() { _canceled = true; }
  };
