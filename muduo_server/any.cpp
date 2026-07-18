@@ -1,14 +1,15 @@
 #include <iostream>
 #include <typeinfo>
-#include <assert.h>
+#include <cassert>
+#include <string>
 #include <algorithm>
 
 class Any {
     private:
         class holder {
             public:
-                virtual ~holder() = 0;
-                virtual std::type_info type() = 0;
+                virtual ~holder() {}
+                virtual const std::type_info& type() = 0;
                 virtual holder *clone() = 0;
         };
         template <class T>
@@ -16,9 +17,9 @@ class Any {
             public:
                 placeholder(const T &val) : _val(val) {}
                 //获取子类对象保存的数据类型
-                virtual std::type_info type() { return typeid(T); } 
+                virtual const std::type_info& type() { return typeid(T); } 
                 //针对当前的对象自身，克隆出一个新的子类对象 
-                virtual holder *clone() { return new placeholder(_val); }          
+                virtual holder *clone() { return new placeholder<T>(_val); }          
             public:
                 T _val;
         };
@@ -54,3 +55,30 @@ class Any {
             return *this;
         }  
 };
+
+//检查是否有内存泄漏
+class Test {
+    public:
+        Test() { std::cout << "构造" << std::endl; }
+        Test(const Test &) { std::cout << "拷贝" << std::endl; }
+        ~Test() { std::cout << "析构" << std::endl; }
+};
+
+int main() {
+    Any a;
+    //花括号就是一个作用域
+    {
+        Test t;
+        a = t;
+    }
+
+    a = 10;
+    int *pa = a.get<int>();
+    std::cout << *pa << std::endl;
+
+    a = std::string("nihao");
+    std::string *ps = a.get<std::string>();
+    std::cout << *ps << std::endl;
+
+    return 0;
+}
