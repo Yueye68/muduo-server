@@ -2,7 +2,7 @@
 #include <vector>
 #include <cstring>
 #include <string>
-#include <assert.h>
+#include <cassert>
 
 #define BUFFER_DEFAULT_SIZE 1024
 class Buffer {
@@ -10,6 +10,42 @@ class Buffer {
         std::vector<char> _buffer;  //使用vector进行内存空间管理
         uint64_t _read_idx;         //读偏移
         uint64_t _write_idx;        //写偏移  
+    private:
+        //写入数据
+        void Write(const void *data, uint64_t len) {
+            //1.保证有足够空间，2.拷贝数据进去
+            EnsureWriteSpace(len);
+            const char *d = (const char *)data;
+            std::copy(d, d + len, WritePosition());
+        }
+        void WriteString(const std::string &data) {
+            Write(data.c_str(), data.size());
+        }
+        void WriteBuffer(const Buffer &data) {
+            Write(data.ReadPosition(), data.ReadAbleSize());
+        }
+        //读取数据
+        void Read(void *buf, uint64_t len) {
+            //要求要获取的数据大小必须小于等于可读数据大小
+            assert(len <= ReadAbleSize());
+            std::copy(ReadPosition(), ReadPosition() + len, (char*)buf);
+        }
+        std::string ReadAsString(uint64_t len) {
+            //要求要获取的数据大小必须小于可读数据大小
+            assert(len <= ReadAbleSize());
+            std::string str;
+            str.resize(len);
+            Read(&str[0], len);  //str.c_str() 返回的是const char *指针不能转为void *可写指针
+            return str;
+        }
+        std::string GetLine() {
+            char *pos = FindCRLF();
+            if (pos == NULL) {
+                return "";
+            }
+            //+1是为了把换行符页取出来
+            return ReadAsString(pos - ReadPosition() + 1);
+        }
     public:
         Buffer() : _read_idx(0), _write_idx(0), _buffer(BUFFER_DEFAULT_SIZE) {}
         char *Begin() { return &*_buffer.begin(); }
@@ -54,64 +90,34 @@ class Buffer {
                 _buffer.resize(_write_idx + len);
             }
         }
-        //写入数据
-        void Write(const void *data, uint64_t len) {
-            //1.保证有足够空间，2.拷贝数据进去
-            EnsureWriteSpace(len);
-            const char *d = (const char *)data;
-            std::copy(d, d + len, WritePosition());
-        }
         void WriteAndPush(const void *data, uint64_t len) {
             Write(data, len);
             MoveWriteOffset(len);
-        }
-        void WriteString(const std::string &data) {
-            Write(data.c_str(), data.size());
         }
         void WriteStringAndPush(const std::string &data) {
             WriteString(data);
             MoveWriteOffset(data.size());
         }
-        void WriteBuffer(const Buffer &data) {
-            Write(data.ReadPosition(), data.ReadAbleSize());
-        }
         void WriteBufferAndPush(const Buffer &data) {
             WriteBuffer(data);
             MoveWriteOffset(data.ReadAbleSize());
-        }
-        //读取数据
-        void Read(void *buf, uint64_t len) {
-            //要求要获取的数据大小必须小于等于可读数据大小
-            assert(len <= ReadAbleSize());
-            std::copy(ReadPosition(), ReadPosition() + len, (char*)buf);
         }
         void ReadAndPop(void *buf, uint64_t len) {
             Read(buf, len);
             MoveReadOffset(len);
         }
-        std::string ReadAsString(uint64_t len) {
-            //要求要获取的数据大小必须小于可读数据大小
-            assert(len <= ReadAbleSize());
-            std::string str;
-            str.resize(len);
-            Read(&str[0], len);  //str.c_str() 返回的是const char *指针不能转为void *可写指针
-            return str;
-        }
         std::string ReadAsStringAndPop(uint64_t len) {
-            ReadAsString(len);
+            std::string str = ReadAsString(len);
             MoveReadOffset(len);
+            return str;
         }
         char *FindCRLF() {
             void *res = memchr(ReadPosition(), '\n', ReadAbleSize());
             return (char*)res;
         }
-        std::string GetLine() {
-            char *pos = FindCRLF();
-            if (pos == NULL) {
-                return "";
-            }
-            //+1是为了把换行符页取出来
-            return ReadAsString(pos - ReadPosition() + 1);
+        const char *FindCRLF() const {
+            const char *res = (const char *)memchr(ReadPosition(), '\n', ReadAbleSize());
+            return res;
         }
         std::string GetLineAndPop() {
             std::string str = GetLine();
