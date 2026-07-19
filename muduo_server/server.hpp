@@ -1,5 +1,7 @@
 #include <iostream>
 #include <vector>
+#include <cstring>
+#include <string>
 #include <assert.h>
 
 #define BUFFER_DEFAULT_SIZE 1024
@@ -10,17 +12,20 @@ class Buffer {
         uint64_t _write_idx;        //写偏移  
     public:
         Buffer() : _read_idx(0), _write_idx(0), _buffer(BUFFER_DEFAULT_SIZE) {}
-        void *Begin() { return &*_buffer.begin(); }
+        char *Begin() { return &*_buffer.begin(); }
+        const char *Begin() const { return &*_buffer.begin(); }
         //获取当前写入起始地址，_buffer空间起始地址，加上写偏移量
-        void *WritePosition() { return Begin() + _write_idx; }
+        char *WritePosition() { return Begin() + _write_idx; }
         //获取当前读取起始地址
-        void *ReadPosition() { return Begin() + _read_idx; }
+        char *ReadPosition() { return Begin() + _read_idx; }
+        const char *ReadPosition() const { return Begin() + _read_idx; }
         //获取缓冲区末尾空闲空间大小--写偏移之后的空闲空间，总体空间大小减去写偏移
         uint64_t TailIdleSize() { return _buffer.size() - _write_idx; }
         //获取缓冲区起始空闲空间大小--读偏移之前的空闲空间
         uint64_t HeadIdleSize() { return _read_idx;}
-        //获取可读数据大小 = 写偏移 - 读偏移 + 1
-        uint64_t ReadAbleSize() { return _write_idx - _read_idx + 1; }
+        //获取可读数据大小 = 写偏移 - 读偏移
+        uint64_t ReadAbleSize() { return _write_idx - _read_idx; }
+        uint64_t ReadAbleSize() const { return _write_idx - _read_idx; }
         //将读偏移向后移动
         void MoveReadOffset(uint64_t len) {
             //向后移动的大小，必须小于可读数据大小
@@ -50,9 +55,73 @@ class Buffer {
             }
         }
         //写入数据
-        void Write(void *data, uint64_t len);
+        void Write(const void *data, uint64_t len) {
+            //1.保证有足够空间，2.拷贝数据进去
+            EnsureWriteSpace(len);
+            const char *d = (const char *)data;
+            std::copy(d, d + len, WritePosition());
+        }
+        void WriteAndPush(const void *data, uint64_t len) {
+            Write(data, len);
+            MoveWriteOffset(len);
+        }
+        void WriteString(const std::string &data) {
+            Write(data.c_str(), data.size());
+        }
+        void WriteStringAndPush(const std::string &data) {
+            WriteString(data);
+            MoveWriteOffset(data.size());
+        }
+        void WriteBuffer(const Buffer &data) {
+            Write(data.ReadPosition(), data.ReadAbleSize());
+        }
+        void WriteBufferAndPush(const Buffer &data) {
+            WriteBuffer(data);
+            MoveWriteOffset(data.ReadAbleSize());
+        }
         //读取数据
-        void Read(void *buf, uint64_t len);
+        void Read(void *buf, uint64_t len) {
+            //要求要获取的数据大小必须小于等于可读数据大小
+            assert(len <= ReadAbleSize());
+            std::copy(ReadPosition(), ReadPosition() + len, (char*)buf);
+        }
+        void ReadAndPop(void *buf, uint64_t len) {
+            Read(buf, len);
+            MoveReadOffset(len);
+        }
+        std::string ReadAsString(uint64_t len) {
+            //要求要获取的数据大小必须小于可读数据大小
+            assert(len <= ReadAbleSize());
+            std::string str;
+            str.resize(len);
+            Read(&str[0], len);  //str.c_str() 返回的是const char *指针不能转为void *可写指针
+            return str;
+        }
+        std::string ReadAsStringAndPop(uint64_t len) {
+            ReadAsString(len);
+            MoveReadOffset(len);
+        }
+        char *FindCRLF() {
+            void *res = memchr(ReadPosition(), '\n', ReadAbleSize());
+            return (char*)res;
+        }
+        std::string GetLine() {
+            char *pos = FindCRLF();
+            if (pos == NULL) {
+                return "";
+            }
+            //+1是为了把换行符页取出来
+            return ReadAsString(pos - ReadPosition() + 1);
+        }
+        std::string GetLineAndPop() {
+            std::string str = GetLine();
+            MoveReadOffset(str.size());
+            return str;
+        }
         //清空缓冲区
-        void Clear();
+        void Clear() {
+            //只需要将偏移量归0即可
+            _read_idx = 0;
+            _write_idx = 0;
+        }
 };
