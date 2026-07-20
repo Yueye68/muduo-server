@@ -208,7 +208,7 @@ class Socket {
             addr.sin_family = AF_INET;
             addr.sin_port = htons(port);
             addr.sin_addr.s_addr = inet_addr(ip.c_str());
-            socklen_t len = sizeof(struct sockaddr);
+            socklen_t len = sizeof(struct sockaddr_in);
             //int connect(int sockfd, struct sockaddr *addr, socklen_t len);
             int ret = connect(_sockfd, (struct sockaddr *)&addr, len);
             if (ret < 0) {
@@ -269,10 +269,10 @@ class Socket {
         bool CreateServer(uint16_t port, const std::string &ip = "0.0.0.0") {
             //1.创建套接字，2.绑定地址，3.开始监听，4.设置非堵塞，5.启动地址重用
             if (Create() == false) return false;
-            NonBlock();
+            ReuseAddress();   // 1. 先开端口地址复用
+            NonBlock();       // 2. 设置非阻塞
             if (Bind(ip, port) == false) return false;
             if (Listen() == false) return false;
-            ReuseAddress();
             return true;
         }
         // - 创建一个客户端连接
@@ -286,15 +286,19 @@ class Socket {
         // - 设置套接字选项---开启地址端口重用
         void ReuseAddress() {
             // int setsockopt(int fd, int level, int optname, void *val, int vallen)
+            //允许新进程绑定处于 TIME_WAIT 状态的端口，解决服务重启提示Address already in use
             int val = 1;
             setsockopt(_sockfd, SOL_SOCKET, SO_REUSEADDR, (void*)&val, sizeof(val));
+            //允许多个进程 / 线程同时绑定完全相同的 IP + 端口，内核做连接负载均衡
             val = 1;
             setsockopt(_sockfd, SOL_SOCKET, SO_REUSEPORT, (void*)&val, sizeof(val));
         }
         // - 设置套接字堵塞事件--设置为非堵塞
         void NonBlock() {
             //int fcntl(int fd, int cmd, ... /* arg */);
+            // 获取文件原有属性标志
             int flag = fcntl(_sockfd, F_GETFL, 0);
-            fcntl(_sockfd, F_SETFL, flag | O_NONBLOCK);
+            // 追加非阻塞标志，重新设置属性
+            fcntl(_sockfd, F_SETFL, flag | O_NONBLOCK);       
         }
 };
