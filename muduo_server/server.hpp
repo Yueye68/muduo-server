@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdio>
 #include <ctime>
+#include <functional>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/types.h>
@@ -16,7 +17,7 @@
 #define INF 0
 #define DBG 1
 #define ERR 2
-#define LOG_LEVEL DBG
+#define LOG_LEVEL INF
 
 #define LOG(level, format, ...) do {                                                    \
     if (level < LOG_LEVEL) break;                                                       \
@@ -220,12 +221,12 @@ class Socket {
         // - 获取新连接
         int Accept() {
             //int accept(int sockfd, struct sockaddr *addr, socklen_t *len);
-            int ret = accept(_sockfd, NULL, NULL);
-            if (ret < 0) {
+            int newfd = accept(_sockfd, NULL, NULL);
+            if (newfd < 0) {
                 ERR_LOG("SOCKET ACCEPT FAILED!");
                 return -1;
             }
-            return ret;
+            return newfd;
         }
         // - 接受数据
         ssize_t Recv(void *buf, size_t len, int flg = 0) {
@@ -246,7 +247,7 @@ class Socket {
             return Recv(buf, len, MSG_DONTWAIT);  //MSG_DONTWAIT  表示当前接收为非堵塞   
         }
         // - 发送数据
-        ssize_t Send(void *buf, size_t len, int flg = 0) {
+        ssize_t Send(const void *buf, size_t len, int flg = 0) {
             // ssize_t Send(int sockfd, void *data, size_t len, int flg);
             ssize_t ret = send(_sockfd, buf, len, flg);
             if (ret < 0) {
@@ -266,11 +267,11 @@ class Socket {
             }
         }
         // - 创建一个服务端连接
-        bool CreateServer(uint16_t port, const std::string &ip = "0.0.0.0") {
+        bool CreateServer(uint16_t port, const std::string &ip = "0.0.0.0", int block_flag = 0) {
             //1.创建套接字，2.绑定地址，3.开始监听，4.设置非堵塞，5.启动地址重用
             if (Create() == false) return false;
             ReuseAddress();   // 1. 先开端口地址复用
-            NonBlock();       // 2. 设置非阻塞
+            if (block_flag) NonBlock();       // 2. 设置非阻塞
             if (Bind(ip, port) == false) return false;
             if (Listen() == false) return false;
             return true;
@@ -301,4 +302,11 @@ class Socket {
             // 追加非阻塞标志，重新设置属性
             fcntl(_sockfd, F_SETFL, flag | O_NONBLOCK);       
         }
+};
+
+class Channel {
+    private:
+        uint32_t _events;    //当前需要监控的事件
+        uint32_t _revents;   //当前连接触发的事件
+    
 };
