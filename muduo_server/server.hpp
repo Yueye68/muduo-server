@@ -306,9 +306,11 @@ class Socket {
         }
 };
 
+class Poller;
 class Channel {
     private:
         int _fd;
+        Poller *_poller;
         uint32_t _events;    //当前需要监控的事件
         uint32_t _revents;   //当前连接触发的事件
         using EventCallback = std::function<void()>;
@@ -318,7 +320,7 @@ class Channel {
         EventCallback _close_callback;  //连接断开事件被触发的回调函数
         EventCallback _event_callback;  //任意事件被触发的回调函数
     public:
-        Channel(int fd) : _fd(fd), _events(0), _revents(0) {}
+        Channel(Poller *poller, int fd) : _fd(fd), _events(0), _revents(0), _poller(poller) {}
         int Fd() { return _fd; }
         uint32_t Events() { return _events; }                      //获取想要监控的事件               
         void SetRevents(uint32_t events) { _revents = events; }    //设置实际就绪的事件
@@ -332,17 +334,18 @@ class Channel {
         //当前是否监控了可写
         bool WriteAble() { return (_events & EPOLLOUT); }
         //启动读事件监控
-        void EnableRead() { _events |= EPOLLIN;     /*..后边会添加到EventLoop的事件监控中*/}   
+        void EnableRead() { _events |= EPOLLIN; Update(); }   
         //启动写事件监控
-        void EnableWrite() { _events |= EPOLLOUT;   /*..后边会添加到EventLoop的事件监控中*/}  
+        void EnableWrite() { _events |= EPOLLOUT; Update(); }  
         //关闭读事件监控
-        void DisableRead() { _events &= ~EPOLLIN;   /*..后边会修改到EventLoop的事件监控中*/} 
+        void DisableRead() { _events &= ~EPOLLIN; Update(); } 
         //关闭写事件监控 
-        void DisableWrite() { _events &= ~EPOLLOUT; /*..后边会修改到EventLoop的事件监控中*/}
+        void DisableWrite() { _events &= ~EPOLLOUT; Update(); }
         //关闭所有事件监控
         void DisableAll() { _events = 0; }  
         //移除事件监控 
-        void Remove() { /*后边会调用EventLoop接口来移除监控*/ }    
+        void Remove(); 
+        void Update(); 
         //事件处理，一旦连接触发了条件，就调用这个函数，自己触发了什么事件如何处理由自己决定  
         void HandleEvent() {
             if ((_revents & EPOLLIN) || (_revents & EPOLLRDHUP) || (_revents & EPOLLPRI)) {
@@ -369,7 +372,7 @@ class Poller {
     private:
         int _epfd;
         struct epoll_event _evs[MAX_EPOLLEVENTS];
-        std::unordered_map<int, Channel *> _channels;
+        std::unordered_map<int, Channel *> _channels;  //_evs和_channels保存相同fd
     private:
         //对epoll的直接操作
         void Update(Channel *channel, int op) {
@@ -401,6 +404,9 @@ class Poller {
         }
         //添加或修改事件
         void UpdateEvent(Channel *channel) {
+            //内核注册成功瞬间，理论上事件就可能就绪；
+            //如果先 epoll_ctl，还没存入 map，内核立刻上报事件 → Poll 查找 map 找不到，触发 assert
+            //所以先注册到_channels里面，再到内核
             bool ret = HasChannel(channel);
             if (ret == false) {
                 //不存在则添加
@@ -411,16 +417,17 @@ class Poller {
         };
         //移除监控
         void RemoveEvent(Channel *channel) {
+            //epoll 就绪队列可能残留事件，DEL 执行前内核上报 fd，map 已经删掉 → assert 失败
+            Update(channel, EPOLL_CTL_DEL);   //先删除内核的监控
             auto it = _channels.find(channel->Fd());
             if (it != _channels.end()) {
                 _channels.erase(it);
             }
-            return Update(channel, EPOLL_CTL_DEL);
         }
         //开始监控，返回活跃连接
         void Poll(std::vector<Channel *>* active) {
             // int epoll_wait(int epfd, struct epoll_event *evs, int maxevents, int timeout);
-            int nfds = epoll_wait(_epfd, _evs, MAX_EPOLLEVENTS, -1);
+            int nfds = epoll_wait(_epfd, _evs, MAX_EPOLLEVENTS, -1);   //堵塞等待
             if (nfds < 0) {
                 if (errno == EINTR) {  //被信号打断
                     return;
@@ -437,3 +444,6 @@ class Poller {
             return;
         }
 };
+
+void Channel::Remove() { _poller->RemoveEvent(this); }
+void Channel::Update() { _poller->UpdateEvent(this); }
