@@ -342,21 +342,21 @@ class Channel {
         //关闭写事件监控 
         void DisableWrite() { _events &= ~EPOLLOUT; Update(); }
         //关闭所有事件监控
-        void DisableAll() { _events = 0; }  
+        void DisableAll() { _events = 0; Update(); }  
         //移除事件监控 
         void Remove(); 
         void Update(); 
         //事件处理，一旦连接触发了条件，就调用这个函数，自己触发了什么事件如何处理由自己决定  
         void HandleEvent() {
             if ((_revents & EPOLLIN) || (_revents & EPOLLRDHUP) || (_revents & EPOLLPRI)) {
-                if (_read_callback) _read_callback();
                 if (_event_callback) _event_callback();
+                if (_read_callback) _read_callback();
             }
             /*有可能会释放连接的操作事件，一次只处理一个*/
             if (_revents & EPOLLOUT) {
+                if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度
                 if (_write_callback) _write_callback();
                 /*不管任何事件，都调用的回调函数*/
-                if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度
             }else if (_revents & EPOLLERR) {
                 if (_event_callback) _event_callback();
                 if (_error_callback) _error_callback();  //一旦出错，就会释放连接，因此要放到前边调用任意回调
