@@ -486,7 +486,7 @@ class EventLoop {
             for (auto &channel : actives) {
                 channel->HandleEvent();
             }
-
+            RunAllTask();
         }                       
         void RunInLoop(const Functor &cb);    //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列
         void QueueInLoop(const Functor &cb);  //将操作压入任务池
