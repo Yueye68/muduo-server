@@ -5,6 +5,8 @@
 #include <cassert>
 #include <cstdio>
 #include <ctime>
+#include <mutex>
+#include <thread>
 #include <functional>
 #include <unordered_map>
 #include <unistd.h>
@@ -306,11 +308,11 @@ class Socket {
         }
 };
 
-class Poller;
+class EventLoop;
 class Channel {
     private:
         int _fd;
-        Poller *_poller;
+        EventLoop *_eventloop;
         uint32_t _events;    //当前需要监控的事件
         uint32_t _revents;   //当前连接触发的事件
         using EventCallback = std::function<void()>;
@@ -320,7 +322,7 @@ class Channel {
         EventCallback _close_callback;  //连接断开事件被触发的回调函数
         EventCallback _event_callback;  //任意事件被触发的回调函数
     public:
-        Channel(Poller *poller, int fd) : _fd(fd), _events(0), _revents(0), _poller(poller) {}
+        Channel(EventLoop *eventloop, int fd) : _fd(fd), _events(0), _revents(0), _eventloop(eventloop) {}
         int Fd() { return _fd; }
         uint32_t Events() { return _events; }                      //获取想要监控的事件               
         void SetRevents(uint32_t events) { _revents = events; }    //设置实际就绪的事件
@@ -445,5 +447,53 @@ class Poller {
         }
 };
 
-void Channel::Remove() { _poller->RemoveEvent(this); }
-void Channel::Update() { _poller->UpdateEvent(this); }
+class EventLoop {
+    private:
+        using Functor = std::function<void()>;
+        std::thread::id _thread_id;   //线程ID
+        int _event_fd;                //eventfd唤醒IO事件监控有可能导致的堵塞
+        Channel *_event_channel;
+        Poller _poller;               //进行所有描述符的事件监控
+        std::vector<Functor> _tasks;  //任务池        
+        std::mutex _mutex;            //实现任务池操作的线程安全
+    public:
+        //执行任务池中的所有任务
+        void RunAllTask() {
+            std::vector<Functor> functor;
+            {
+                std::unique_lock<std::mutex> _lock(_mutex);
+                _tasks.swap(functor);
+            }
+            for (auto &f : functor) {
+                f();
+            }
+        }
+        static int CreateEventFd();
+        void ReadEventFd();
+    public:
+        EventLoop():_thread_id(std::this_thread::get_id()), 
+                    _event_fd(CreateEventFd()),
+                    _event_channel(new Channel(this, _event_fd)) {
+            //给eventfd添加可读事件回调函数，读取eventfd事件通知次数
+            _event_channel->SetReadCallback(std::bind(&EventLoop::ReadEventFd, this));
+            //启动eventfd的读事件监控
+            _event_channel->EnableRead();
+        } 
+        //三步走--事件监控->就绪事件处理->执行任务
+        void Start() {
+            std::vector<Channel *> actives;
+            _poller.Poll(&actives);
+            for (auto &channel : actives) {
+                channel->HandleEvent();
+            }
+
+        }                       
+        void RunInLoop(const Functor &cb);    //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列
+        void QueueInLoop(const Functor &cb);  //将操作压入任务池
+        bool IsInLoop();                      //用于判断当前线程是否是EventLoop对应的线程
+        void UpdateEvent(Channel *channel);   //添加/修改描述符的事件监控
+        void RemoveEvent(Channel *channel);   //移除描述符的监控
+};
+
+void Channel::Remove() { _eventloop->RemoveEvent(this); }
+void Channel::Update() { _eventloop->UpdateEvent(this); }
