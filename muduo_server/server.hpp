@@ -14,6 +14,7 @@
 #include <sys/types.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
+#include <sys/eventfd.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
@@ -452,11 +453,11 @@ class EventLoop {
         using Functor = std::function<void()>;
         std::thread::id _thread_id;   //线程ID
         int _event_fd;                //eventfd唤醒IO事件监控有可能导致的堵塞
-        Channel *_event_channel;
+        std::unique_ptr<Channel> _event_channel;
         Poller _poller;               //进行所有描述符的事件监控
         std::vector<Functor> _tasks;  //任务池        
         std::mutex _mutex;            //实现任务池操作的线程安全
-    public:
+    private:
         //执行任务池中的所有任务
         void RunAllTask() {
             std::vector<Functor> functor;
@@ -468,8 +469,39 @@ class EventLoop {
                 f();
             }
         }
-        static int CreateEventFd();
-        void ReadEventFd();
+        static int CreateEventFd() {
+            int efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+            if (efd < 0) {
+                ERR_LOG("CREATE EVENTFD FAILED!");
+                abort(); //让程序异常退出
+            }
+            return efd;
+        }
+        void ReadEventFd() {
+            uint64_t res = 0;
+            res = read(_event_fd, &res, sizeof(res));
+            if (res < 0) {
+                //EINTR--被信号打断    EAGAIN--无数据可读
+                if (errno == EINTR || errno == EAGAIN) {
+                    return ;
+                }
+                ERR_LOG("READ EVENTFD FAILED!");
+                abort();
+            }
+            return ;
+        }
+        void WeakUpEventFd() {
+            uint64_t val = 1;
+            int ret = write(_event_fd, &val, sizeof(val));
+            if (ret < 0) {
+                if (errno == EINTR || errno == EAGAIN) {
+                    return ;
+                }
+                ERR_LOG("WRITE EVENTFD FAILED!");
+                abort();
+            }
+            return ;
+        }
     public:
         EventLoop():_thread_id(std::this_thread::get_id()), 
                     _event_fd(CreateEventFd()),
@@ -482,17 +514,35 @@ class EventLoop {
         //三步走--事件监控->就绪事件处理->执行任务
         void Start() {
             std::vector<Channel *> actives;
-            _poller.Poll(&actives);
+            _poller.Poll(&actives);         //获取事件信息
             for (auto &channel : actives) {
-                channel->HandleEvent();
+                channel->HandleEvent();     //处理事件
             }
             RunAllTask();
         }                       
-        void RunInLoop(const Functor &cb);    //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列
-        void QueueInLoop(const Functor &cb);  //将操作压入任务池
-        bool IsInLoop();                      //用于判断当前线程是否是EventLoop对应的线程
-        void UpdateEvent(Channel *channel);   //添加/修改描述符的事件监控
-        void RemoveEvent(Channel *channel);   //移除描述符的监控
+        //用于判断当前线程是否是EventLoop对应的线程
+        bool IsInLoop() { return _thread_id == std::this_thread::get_id(); }
+        //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列
+        void RunInLoop(const Functor &cb) {
+            if (IsInLoop()) {
+                return cb();
+            }
+            return QueueInLoop(cb);
+        }
+        //将操作压入任务池
+        void QueueInLoop(const Functor &cb) {
+            {
+                std::unique_lock<std::mutex> _lock(_mutex);
+                _tasks.push_back(cb);
+            }
+            //唤醒有可能因为没有事件就绪，而导致的epoll_wait堵塞
+            //其实就是给eventfd写入一个数据，eventfd就会触发可读事件
+            WeakUpEventFd();
+        }
+        //添加/修改描述符的事件监控
+        void UpdateEvent(Channel *channel) { return _poller.UpdateEvent(channel); }
+        //移除描述符的监控
+        void RemoveEvent(Channel *channel) { return _poller.RemoveEvent(channel); }   
 };
 
 void Channel::Remove() { _eventloop->RemoveEvent(this); }
