@@ -7,6 +7,7 @@
 #include <ctime>
 #include <mutex>
 #include <thread>
+#include <memory>
 #include <functional>
 #include <unordered_map>
 #include <unistd.h>
@@ -14,6 +15,7 @@
 #include <sys/types.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
+#include <sys/timerfd.h>
 #include <sys/eventfd.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -313,7 +315,7 @@ class EventLoop;
 class Channel {
     private:
         int _fd;
-        EventLoop *_eventloop;
+        EventLoop *_loop;
         uint32_t _events;    //当前需要监控的事件
         uint32_t _revents;   //当前连接触发的事件
         using EventCallback = std::function<void()>;
@@ -323,7 +325,7 @@ class Channel {
         EventCallback _close_callback;  //连接断开事件被触发的回调函数
         EventCallback _event_callback;  //任意事件被触发的回调函数
     public:
-        Channel(EventLoop *eventloop, int fd) : _fd(fd), _events(0), _revents(0), _eventloop(eventloop) {}
+        Channel(EventLoop *eventloop, int fd) : _fd(fd), _events(0), _revents(0), _loop(eventloop) {}
         int Fd() { return _fd; }
         uint32_t Events() { return _events; }                      //获取想要监控的事件               
         void SetRevents(uint32_t events) { _revents = events; }    //设置实际就绪的事件
@@ -448,6 +450,128 @@ class Poller {
         }
 };
 
+using TaskFunc = std::function<void()>;
+using ReleaseFunc = std::function<void()>;
+class TimerTask {
+private:
+    uint64_t _id;         // 定时器任务对象
+    uint32_t _timeout;    // 定时器任务的超时时间
+    bool _canceled;       // false-表示没有取消，true-表示被取消
+    TaskFunc _task_cb;    // 定时器对象要执行的定时任务
+    ReleaseFunc _release; // 用于删除TimerWheel中保存的定时器对象信息
+public:
+    TimerTask(uint64_t id, uint32_t delay, const TaskFunc &cb) : _id(id), _timeout(delay), _task_cb(cb), _canceled(false) {}
+    ~TimerTask() {
+        if (_canceled == false)
+            _task_cb();
+        _release();
+    }
+    void SetRelease(const ReleaseFunc &cb) { _release = cb; }
+    uint32_t DelayTime() { return _timeout; }
+    void Cancel() { _canceled = true; }
+};
+
+class EventLoop;
+class TimerWheel {
+private:
+    using WeakTask = std::weak_ptr<TimerTask>;
+    using PtrTask = std::shared_ptr<TimerTask>;
+    int _tick;     // 当前的秒针，走到哪里释放哪里，就相当于执行那里的任务
+    int _capacity; // 表盘最大数量---其实就是最大延迟时间
+    std::vector<std::vector<PtrTask>> _wheel;
+    std::unordered_map<uint64_t, WeakTask> _timers;
+
+    EventLoop *_loop;
+    int _timer_fd;
+    std::unique_ptr<Channel> _timerfd_channel;
+private:
+    void RemoveTimer(uint64_t id) {
+        auto it = _timers.find(id);
+        if (it != _timers.end())
+        {
+            _timers.erase(id);
+        }
+    }
+    static int CreateTimerFd() {
+        int timerfd = timerfd_create(CLOCK_MONOTONIC, 0);
+        if (timerfd < 0) {
+            ERR_LOG("CTEATE TIMERFD FAILED!");
+            abort();
+        }
+        //int timerfd_settime(int fd, int flags, const struct itimerspec *new_value, struct itimerspec *old_value);
+        struct itimerspec itime;
+        itime.it_value.tv_sec = 3;
+        itime.it_value.tv_nsec = 0; //第一次超时时间为1s后
+        itime.it_interval.tv_sec = 3;
+        itime.it_interval.tv_nsec = 0;//第一次超时后，每次超时时间间隔
+        timerfd_settime(timerfd, 0, &itime, NULL);  
+        return timerfd;       
+    }
+    // 这个函数应该每秒钟运行一次，相当于秒针往后走了一步
+    void RunTimerTask() {
+        _tick = (_tick + 1) % _capacity;
+        _wheel[_tick].clear(); // 清空指定位置的数组，就会把数组中保存的所有管理定时器对象shared_ptr释放掉
+    }
+    void ReadTimer() {
+        uint64_t times;
+        int ret = read(_timer_fd, &times, 8);
+        if (ret < 0) {
+            ERR_LOG("READ TIMERFD  FAILED!");
+            abort();
+        }
+    }
+    void OnTime() {
+        ReadTimer();
+        RunTimerTask();
+    }
+    void TimerRefreshInLoop(uint64_t id) {
+        // 通过保存的定时器对象的weak_ptr构造一个shared_ptr出来，添加到轮子中
+        auto it = _timers.find(id);
+        if (it == _timers.end()) {
+            return; // 没找着定时任务，没法刷新，没法延迟
+        }
+        PtrTask pt = it->second.lock(); // lock获取weak_ptr管理的对象对应的shared_ptr
+        int delay = pt->DelayTime();
+        int pos = (_tick + delay) % _capacity;
+        _wheel[pos].push_back(pt);
+    }
+    void TimerCancelInLoop(uint64_t id) {
+        auto it = _timers.find(id);
+        if (it == _timers.end())
+        {
+            return; // 没找着定时任务，没法刷新，没法延迟
+        }
+        PtrTask pt = it->second.lock();
+        if (pt)
+            pt->Cancel();
+    }
+    void TimerAddInLoop(uint64_t id, uint32_t delay, const TaskFunc &cb) {
+        PtrTask pt = std::make_shared<TimerTask>(id, delay, cb);
+        pt->SetRelease(std::bind(&TimerWheel::RemoveTimer, this, id));
+        int pos = (_tick + delay) % _capacity;
+        _wheel[pos].push_back(pt);
+        _timers[id] = WeakTask(pt);
+    }
+public:
+    TimerWheel(EventLoop *loop):_tick(0), _capacity(60), _wheel(_capacity), _loop(loop),_timer_fd(CreateTimerFd()),  
+                                _timerfd_channel(std::make_unique<Channel>(_loop, _timer_fd)) {
+        _timerfd_channel->SetReadCallback(std::bind(&TimerWheel::ReadTimer, this));
+        _timerfd_channel->EnableRead();//启动读事件监控     
+    }
+    /*定时器中有个_timers成员，定时器信息的操作可能在多个线程中进行，因此需要考虑线程安全问题*/
+    /*如果不想加锁，那就把对定期的所有操作，都放到一个线程中进行*/
+    void TimerAdd(uint64_t id, uint32_t delay, const TaskFunc &cb);
+    // 刷新/延迟定时任务
+    void TimerRefresh(uint64_t id);
+    void TimerCancel(uint64_t id);
+    /*这个接口存在线程安全问题--这个接口实际上不能被外界使用者调用，只能在模块内，在对应的EventLoop线程内执行*/
+    bool HasTimer(uint64_t id) {
+        auto it = _timers.find(id);
+        if (it == _timers.end()) return false;
+        return true;
+    }
+};
+
 class EventLoop {
     private:
         using Functor = std::function<void()>;
@@ -457,6 +581,8 @@ class EventLoop {
         Poller _poller;               //进行所有描述符的事件监控
         std::vector<Functor> _tasks;  //任务池        
         std::mutex _mutex;            //实现任务池操作的线程安全
+
+        TimerWheel _timer_wheel;
     private:
         //执行任务池中的所有任务
         void RunAllTask() {
@@ -505,7 +631,8 @@ class EventLoop {
     public:
         EventLoop():_thread_id(std::this_thread::get_id()), 
                     _event_fd(CreateEventFd()),
-                    _event_channel(new Channel(this, _event_fd)) {
+                    _event_channel(std::make_unique<Channel>(this, _event_fd)),
+                    _timer_wheel(this) {
             //给eventfd添加可读事件回调函数，读取eventfd事件通知次数
             _event_channel->SetReadCallback(std::bind(&EventLoop::ReadEventFd, this));
             //启动eventfd的读事件监控
@@ -520,9 +647,9 @@ class EventLoop {
             }
             RunAllTask();
         }                       
-        //用于判断当前线程是否是EventLoop对应的线程
+        //用于判断当前线程是否是EventLoop对应的线程  
         bool IsInLoop() { return _thread_id == std::this_thread::get_id(); }
-        //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列
+        //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列  
         void RunInLoop(const Functor &cb) {
             if (IsInLoop()) {
                 return cb();
@@ -543,7 +670,20 @@ class EventLoop {
         void UpdateEvent(Channel *channel) { return _poller.UpdateEvent(channel); }
         //移除描述符的监控
         void RemoveEvent(Channel *channel) { return _poller.RemoveEvent(channel); }   
+        void TimerAdd(uint64_t id, uint32_t delay, const TaskFunc &cb) { _timer_wheel.TimerAdd(id, delay, cb); }
+        void TimerRefresh(uint64_t id) { _timer_wheel.TimerRefresh(id); }
+        void TimerCancel(uint64_t id) { _timer_wheel.TimerCancel(id); }
+        bool HasTimer(uint64_t id) { return _timer_wheel.HasTimer(id); }
 };
 
-void Channel::Remove() { _eventloop->RemoveEvent(this); }
-void Channel::Update() { _eventloop->UpdateEvent(this); }
+void Channel::Remove() { _loop->RemoveEvent(this); }
+void Channel::Update() { _loop->UpdateEvent(this); }
+void TimerWheel::TimerAdd(uint64_t id, uint32_t delay, const TaskFunc &cb) {
+    _loop->RunInLoop(std::bind(&TimerWheel::TimerAddInLoop, this, id, delay, cb));
+}
+void TimerWheel::TimerRefresh(uint64_t id) {
+    _loop->RunInLoop(std::bind(&TimerWheel::TimerRefreshInLoop, this, id));
+}
+void TimerWheel::TimerCancel(uint64_t id) {
+    _loop->RunInLoop(std::bind(&TimerWheel::TimerCancelInLoop, this, id));
+}
