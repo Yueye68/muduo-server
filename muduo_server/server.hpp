@@ -354,14 +354,14 @@ class Channel {
         //事件处理，一旦连接触发了条件，就调用这个函数，自己触发了什么事件如何处理由自己决定  
         void HandleEvent() {
             if ((_revents & EPOLLIN) || (_revents & EPOLLRDHUP) || (_revents & EPOLLPRI)) {
+                /*不管任何事件，都调用的回调函数*/
                 if (_event_callback) _event_callback();
                 if (_read_callback) _read_callback();
             }
             /*有可能会释放连接的操作事件，一次只处理一个*/
             if (_revents & EPOLLOUT) {
                 if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度
-                if (_write_callback) _write_callback();
-                /*不管任何事件，都调用的回调函数*/
+                if (_write_callback) _write_callback();                
             }else if (_revents & EPOLLERR) {
                 if (_event_callback) _event_callback();
                 if (_error_callback) _error_callback();  //一旦出错，就会释放连接，因此要放到前边调用任意回调
@@ -500,9 +500,9 @@ private:
         }
         //int timerfd_settime(int fd, int flags, const struct itimerspec *new_value, struct itimerspec *old_value);
         struct itimerspec itime;
-        itime.it_value.tv_sec = 3;
+        itime.it_value.tv_sec = 1;
         itime.it_value.tv_nsec = 0; //第一次超时时间为1s后
-        itime.it_interval.tv_sec = 3;
+        itime.it_interval.tv_sec = 1;
         itime.it_interval.tv_nsec = 0;//第一次超时后，每次超时时间间隔
         timerfd_settime(timerfd, 0, &itime, NULL);  
         return timerfd;       
@@ -555,7 +555,7 @@ private:
 public:
     TimerWheel(EventLoop *loop):_tick(0), _capacity(60), _wheel(_capacity), _loop(loop),_timer_fd(CreateTimerFd()),  
                                 _timerfd_channel(std::make_unique<Channel>(_loop, _timer_fd)) {
-        _timerfd_channel->SetReadCallback(std::bind(&TimerWheel::ReadTimer, this));
+        _timerfd_channel->SetReadCallback(std::bind(&TimerWheel::OnTime, this));
         _timerfd_channel->EnableRead();//启动读事件监控     
     }
     /*定时器中有个_timers成员，定时器信息的操作可能在多个线程中进行，因此需要考虑线程安全问题*/
