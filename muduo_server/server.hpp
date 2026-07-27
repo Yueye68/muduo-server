@@ -49,6 +49,7 @@ class Buffer {
         //写入数据
         void Write(const void *data, uint64_t len) {
             //1.保证有足够空间，2.拷贝数据进去
+            if (len == 0) return;
             EnsureWriteSpace(len);
             const char *d = (const char *)data;
             std::copy(d, d + len, WritePosition());
@@ -674,6 +675,146 @@ class EventLoop {
         void TimerRefresh(uint64_t id) { _timer_wheel.TimerRefresh(id); }
         void TimerCancel(uint64_t id) { _timer_wheel.TimerCancel(id); }
         bool HasTimer(uint64_t id) { return _timer_wheel.HasTimer(id); }
+};
+
+class Any {
+private:
+    class holder {
+    public:
+        virtual ~holder() {}
+        virtual const std::type_info &type() = 0;
+        virtual holder *clone() = 0;
+    };
+    template <class T>
+    class placeholder : public holder {
+    public:
+        placeholder(const T &val) : _val(val) {}
+        // 获取子类对象保存的数据类型
+        virtual const std::type_info &type() { return typeid(T); }
+        // 针对当前的对象自身，克隆出一个新的子类对象
+        virtual holder *clone() { return new placeholder<T>(_val); }
+    public:
+        T _val;
+    };
+    holder *_content;
+public:
+    Any() : _content(nullptr) {}
+    template <class T>
+    Any(const T &val) : _content(new placeholder<T>(val)) {}
+    Any(const Any &other) : _content(other._content ? other._content->clone() : nullptr) {}
+    ~Any() { delete _content; }
+    Any &swap(Any &other){
+        std::swap(_content, other._content);
+        return *this;
+    }
+    // 返回子类对象保存的数据的指针
+    template <class T>
+    T *get(){
+        // 想要获取的数据类型，必须和保存的数据类型一致
+        assert(typeid(T) == _content->type());
+        return &((placeholder<T> *)_content)->_val;
+    }
+    // 赋值运算符的重载函数
+    template <class T>
+    Any &operator=(const T &val){
+        // 为val构造一个临时的通用容器，然后与当前容器自身进行交换，临时对象释放的时候，原先保存的数据也就被释放了
+        Any(val).swap(*this);
+        return *this; // 为了可以连续赋值
+    }
+    Any &operator=(const Any &other){
+        Any(other).swap(*this);
+        return *this;
+    }
+};
+
+//DISCONNECTED -- 连接关闭状态；       CONNECTING -- 连接建立成功-待处理状态
+//CONNECTED -- 连接建立完成，各种设置已经完成，可通信的状态；    DISCONNECTING -- 待关闭状态
+typedef enum { DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING }ConnStatu;
+class Connection;
+using PtrConnection = std::shared_ptr<Connection>;
+using ConnectedCallback = std::function<void(const PtrConnection&)>;
+using MessageCallback = std::function<void(const PtrConnection&, Buffer *)>;
+using ClosedCallback = std::function<void(const PtrConnection&)>;
+using AnyEventCallback = std::function<void(const PtrConnection&)>;
+
+class Connection : public std::enable_shared_from_this<Connection> {
+    private:
+        int _conn_id;                   //连接的唯一ID，比那与连接的管理和查找
+        //uint64_t _timer_id            //定时器ID，必须是唯一的，这块为了简化操作使用conn_id作为定时器ID
+        int _sockid;                    //连接关联的文件描述符
+        bool _enable_inactive_release;  //连接是否启动非活跃销毁的判断标志，默认为false
+        ConnStatu _statu;               //连接的状态 
+        Socket _socket;                 //套接字操作管理
+        Channel _channel;               //连接的事件管理
+        Buffer _in_buffer;              //输入缓冲区---存放从socket中读取到的数据
+        Buffer _out_buffer;             //输出缓冲区---存放要发送给对端的数据
+        Any _context;                   //请求的接收处理上下文
+
+        /*这四个回调函数，是让服务器模块来设置的（其实服务器模块的处理回调也是组件使用者设置的）*/
+        /*换句话说，这几个回调都是组件使用者使用的*/
+        ConnectedCallback _connected_callback;
+        MessageCallback _message_callback;
+        ClosedCallback _closed_callback;
+        AnyEventCallback _anyevent_callback;
+        /*组件内的连接关闭回调--组件内设置的，因为服务器组件内会把所有的连接管理起来，一旦某个连接要关闭*/
+        /*就应该从管理的地方移除自己的信息*/
+        ClosedCallback _server_closed_callback;
+    private:
+        /*五个channel的事件回调函数*/
+        //描述符可读事件触发后调用的函数，接收socket数据放到接收缓冲区中，然后调用_message_callback 
+        void HandleRead() {
+            //1.接收socket的数据，放到缓冲区
+            char buf[65536];
+            int ret = _socket.NonBlockRecv(buf, 65536);
+            if (ret < 0) {
+                //出错了，不能直接关闭
+                return ShutDownInLoop();
+            }
+            //这里的等于0表示的是没有读取到数据，而不是连接断开了，连接断开返回的是-1
+            //将数据放入输入缓冲区
+            _in_buffer.WriteAndPush(buf, ret);
+            //2.调用message_callback进行业务处理
+            if (_in_buffer.ReadAbleSize() > 0) {
+                //shared_from_this--从当前对象自身获取自身的shared_ptr对象
+                auto self = shared_from_this();
+                return _message_callback(self, &_in_buffer);
+            }
+        }
+        void HandleWrite();  //描述符可写事件触发后调用的函数，将发送缓冲区的数据进行发送
+        void HandleClose();  //描述符触发挂断事件
+        void HandleError();  //描述符触发出错事件
+        void HandleEvent();  //描述符触发任意事件
+        void EstablishedInLoop();  //连接获取之后，所处的状态下要进行各种设置（给channel设置事件回调，启动读监控）
+        void ReleaseInLoop();      //这个接口才是实际的释放接口 
+        void SendInLoop(char *data, size_t len);  
+        void ShutDownInLoop();
+        void EnableInactiveReleaseInLoop(int sec);  
+        void CancelInactiveReleaseInLoop(); 
+        void UpgradeInLoop(const Any &contect, 
+                           const ConnectedCallback &conn, 
+                           const MessageCallback &msg,
+                           const ClosedCallback &closed, 
+                           const AnyEventCallback &event);
+    public:
+        Connection(EventLoop *loop, uint64_t conn_id, int sockfd);
+        ~Connection();
+        int Fd();//获取管理的文件描述符
+        int Id();//获取连接ID
+        bool Connected();  //是否处于CONNECTED状态
+        void SetContext(const Any &context); //设置上下文--连接建立完成时进行调用
+        Any *GetContext();                   //获取上下文，返回的是指针
+        void SetConnectedCallback(const ConnectedCallback &cb);
+        void SetMessageCallback(const MessageCallback &cb);
+        void SetClosedCallback(const ClosedCallback &cb);
+        void SetAnyEventCallback(const AnyEventCallback &cb);
+        void Established();   //连接建立就绪后，进行channel回调设置，启动读监控，调用_connected_callback
+        void Send(char *data, size_t len);   //发送数据，将数据放到发送缓冲区，启动写事件监控
+        void ShutDown(); //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
+        void EnableInactiveRelease(int sec);  //启动非活跃销毁
+        void CancelInactiveRelease();  //取消非活跃接口
+        //切换协议---重置上下文以及阶段性处理函数
+        void Upgrade(const Any &contect, const ConnectedCallback &conn, const MessageCallback &msg,
+                     const ClosedCallback &closed, const AnyEventCallback &event);
 };
 
 void Channel::Remove() { _loop->RemoveEvent(this); }
