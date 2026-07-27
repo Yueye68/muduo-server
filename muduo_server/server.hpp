@@ -780,7 +780,8 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 return _message_callback(self, &_in_buffer);
             }
         }
-        void HandleWrite();  //描述符可写事件触发后调用的函数，将发送缓冲区的数据进行发送
+        //描述符可写事件触发后调用的函数，将发送缓冲区的数据进行发送
+        void HandleWrite();
         void HandleClose();  //描述符触发挂断事件
         void HandleError();  //描述符触发出错事件
         void HandleEvent();  //描述符触发任意事件
