@@ -124,12 +124,14 @@ class Buffer {
         uint64_t ReadAbleSize() const { return _write_idx - _read_idx; }
         //将读偏移向后移动
         void MoveReadOffset(uint64_t len) {
+            if (len == 0) return;
             //向后移动的大小，必须小于可读数据大小
             assert(len <= ReadAbleSize());
             _read_idx += len;
         }
         //将写偏移向后移动
         void MoveWriteOffset(uint64_t len) {
+            if (len == 0) return;
             //向后移动大小，必须小于当前后边的空闲空间大小
             assert(len <= TailIdleSize());
             _write_idx += len;
@@ -252,6 +254,7 @@ class Socket {
             return ret;   //实际接受的数据长度
         }
         ssize_t NonBlockRecv(void *buf, size_t len) {
+            if (len == 0) return 0;
             return Recv(buf, len, MSG_DONTWAIT);  //MSG_DONTWAIT  表示当前接收为非堵塞   
         }
         // - 发送数据
@@ -268,6 +271,7 @@ class Socket {
             return ret;  //实际发送的数据长度
         }
         ssize_t NonBlockSend(void *buf, size_t len) {
+            if (len == 0) return 0;
             return Send(buf, len, MSG_DONTWAIT);  //MSG_DONTWAIT  表示当前发送为非堵塞
         }
         // - 关闭套接字
@@ -743,6 +747,7 @@ using AnyEventCallback = std::function<void(const PtrConnection&)>;
 class Connection : public std::enable_shared_from_this<Connection> {
     private:
         int _conn_id;                   //连接的唯一ID，比那与连接的管理和查找
+        EventLoop *_loop;
         //uint64_t _timer_id            //定时器ID，必须是唯一的，这块为了简化操作使用conn_id作为定时器ID
         int _sockid;                    //连接关联的文件描述符
         bool _enable_inactive_release;  //连接是否启动非活跃销毁的判断标志，默认为false
@@ -786,6 +791,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
         }
         //描述符可写事件触发后调用的函数，将发送缓冲区的数据进行发送
         void HandleWrite() {
+            //如果当前是连接待关闭状态，则有数据，发送完数据释放连接，没有数据则直接释放
             //_out_buffer中保存的数据就是要发送的数据
             int ret = _socket.NonBlockSend(_out_buffer.ReadPosition(), _out_buffer.ReadAbleSize());
             if (ret < 0) {
@@ -796,13 +802,66 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 }
                 return ReleaseInLoop();  //这时候就是实际的关闭释放操作了
             }
-            
+            _out_buffer.MoveReadOffset(ret); //将读偏移向后移动
+            if (_out_buffer.ReadAbleSize()) {
+                _channel.DisableWrite(); //关闭写事件监控
+                //如果当前是连接待关闭状态，则有数据，发送完数据释放连接，没有数据则直接释放
+                if (_statu == DISCONNECTING) {
+                    return ReleaseInLoop();
+                }
+            }
         }
-        void HandleClose();  //描述符触发挂断事件
-        void HandleError();  //描述符触发出错事件
-        void HandleEvent();  //描述符触发任意事件
-        void EstablishedInLoop();  //连接获取之后，所处的状态下要进行各种设置（给channel设置事件回调，启动读监控）
-        void ReleaseInLoop();      //这个接口才是实际的释放接口 
+        //描述符触发挂断事件
+        void HandleClose() {
+            if (_in_buffer.ReadAbleSize() > 0) {
+                auto self = shared_from_this();
+                _message_callback(self, &_in_buffer);
+            }
+            return ReleaseInLoop();
+        }  
+        //描述符触发出错事件
+        void HandleError() {
+            HandleClose();
+        } 
+        //描述符触发任意事件
+        void HandleEvent() {
+            if (_enable_inactive_release == true) { return _loop->TimerRefresh(_conn_id); }
+            if (_anyevent_callback) { _anyevent_callback(shared_from_this()); }
+        } 
+        //连接获取之后，所处的状态下要进行各种设置（给channel设置事件回调，启动读监控）
+        void EstablishedInLoop() {
+            //1.修改连接状态  2.启动读事件监控   3.调用回调函数
+            assert(_statu == CONNECTING);  //当前状态一定是上层的半连接状态
+            _statu = CONNECTED;//当前函数执行完毕，则连接进入已完成状态
+            //一旦启动读事件监控有可能会立即触发读事件，如果这时候启动了非活跃连接销毁
+            _channel.EnableRead();
+            if (_connected_callback) {
+                auto self = shared_from_this();
+                _connected_callback(self);
+            }
+        }
+        //这个接口才是实际的释放接口 
+        void ReleaseInLoop() {
+            //1.修改连接状态，将其置为DISCONNECTED
+            _statu = DISCONNECTED;
+            //2.移除连接的事件监控
+            _channel.Remove();
+            //3.关闭文件描述符
+            _socket.Close();
+            //4.如果当前定时器队列中还有队列销毁任务，则取消任务
+            if (_loop->HasTimer(_conn_id)) CancelInactiveReleaseInLoop();
+            //5.调用关闭回调函数，避免先移除服务器管理的连接信息导致Connection被释放，再去处理会出错，因此先调用用户
+            if (_closed_callback) {
+                auto self = shared_from_this();
+                _closed_callback(self);
+            }
+            //移除服务器内部管理的连接信息
+            if (_server_closed_callback) {
+                auto self = shared_from_this();
+                _server_closed_callback(self);
+            }
+
+        }     
         void SendInLoop(char *data, size_t len);  
         void ShutDownInLoop();
         void EnableInactiveReleaseInLoop(int sec);  
