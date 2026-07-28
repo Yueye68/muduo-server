@@ -46,6 +46,26 @@ class Buffer {
         uint64_t _read_idx;         //读偏移
         uint64_t _write_idx;        //写偏移  
     private:
+        //获取缓冲区末尾空闲空间大小--写偏移之后的空闲空间，总体空间大小减去写偏移
+        uint64_t TailIdleSize() { return _buffer.size() - _write_idx; }
+        //获取缓冲区起始空闲空间大小--读偏移之前的空闲空间
+        uint64_t HeadIdleSize() { return _read_idx;}
+        //确保可写空间足够（整体空闲空间够了就移动数据，否则就扩容）
+        void EnsureWriteSpace(uint64_t len) {
+            //如果末尾空闲空间大小足够，直接返回
+            if (TailIdleSize() >= len) { return; }
+            //末尾空闲空间不够，则判断加上起始位置的空闲空间大小是否足够，够了就将数据移动到起始位置
+            if (len <= TailIdleSize() + HeadIdleSize()) {
+                //将数据移动到起始位置
+                uint64_t rsz = ReadAbleSize();  //把当前数据大小先保存起来
+                std::copy(ReadPosition(), ReadPosition() + rsz, Begin());//把可读数据拷贝到起始位置
+                _read_idx = 0;      //将读偏移归0
+                _write_idx = rsz;   //将写位置置为可读数据大小，因为当前的可读数据大小就是写偏移量
+            }else {
+                //总体空间不够，则需要扩容，不移动数据，直接给写偏移之后扩容足够空间即可
+                _buffer.resize(_write_idx + len);
+            }
+        }
         //写入数据
         void Write(const void *data, uint64_t len) {
             //1.保证有足够空间，2.拷贝数据进去
@@ -74,6 +94,14 @@ class Buffer {
             Read(&str[0], len);  //str.c_str() 返回的是const char *指针不能转为void *可写指针
             return str;
         }
+        char *FindCRLF() {
+            void *res = memchr(ReadPosition(), '\n', ReadAbleSize());
+            return (char*)res;
+        }
+        const char *FindCRLF() const {
+            const char *res = (const char *)memchr(ReadPosition(), '\n', ReadAbleSize());
+            return res;
+        }
         std::string GetLine() {
             char *pos = FindCRLF();
             if (pos == NULL) {
@@ -91,10 +119,6 @@ class Buffer {
         //获取当前读取起始地址
         char *ReadPosition() { return Begin() + _read_idx; }
         const char *ReadPosition() const { return Begin() + _read_idx; }
-        //获取缓冲区末尾空闲空间大小--写偏移之后的空闲空间，总体空间大小减去写偏移
-        uint64_t TailIdleSize() { return _buffer.size() - _write_idx; }
-        //获取缓冲区起始空闲空间大小--读偏移之前的空闲空间
-        uint64_t HeadIdleSize() { return _read_idx;}
         //获取可读数据大小 = 写偏移 - 读偏移
         uint64_t ReadAbleSize() { return _write_idx - _read_idx; }
         uint64_t ReadAbleSize() const { return _write_idx - _read_idx; }
@@ -109,22 +133,6 @@ class Buffer {
             //向后移动大小，必须小于当前后边的空闲空间大小
             assert(len <= TailIdleSize());
             _write_idx += len;
-        }
-        //确保可写空间足够（整体空闲空间够了就移动数据，否则就扩容）
-        void EnsureWriteSpace(uint64_t len) {
-            //如果末尾空闲空间大小足够，直接返回
-            if (TailIdleSize() >= len) { return; }
-            //末尾空闲空间不够，则判断加上起始位置的空闲空间大小是否足够，够了就将数据移动到起始位置
-            if (len <= TailIdleSize() + HeadIdleSize()) {
-                //将数据移动到起始位置
-                uint64_t rsz = ReadAbleSize();  //把当前数据大小先保存起来
-                std::copy(ReadPosition(), ReadPosition() + rsz, Begin());//把可读数据拷贝到起始位置
-                _read_idx = 0;      //将读偏移归0
-                _write_idx = rsz;   //将写位置置为可读数据大小，因为当前的可读数据大小就是写偏移量
-            }else {
-                //总体空间不够，则需要扩容，不移动数据，直接给写偏移之后扩容足够空间即可
-                _buffer.resize(_write_idx + len);
-            }
         }
         void WriteAndPush(const void *data, uint64_t len) {
             Write(data, len);
@@ -146,14 +154,6 @@ class Buffer {
             std::string str = ReadAsString(len);
             MoveReadOffset(len);
             return str;
-        }
-        char *FindCRLF() {
-            void *res = memchr(ReadPosition(), '\n', ReadAbleSize());
-            return (char*)res;
-        }
-        const char *FindCRLF() const {
-            const char *res = (const char *)memchr(ReadPosition(), '\n', ReadAbleSize());
-            return res;
         }
         std::string GetLineAndPop() {
             std::string str = GetLine();
@@ -259,6 +259,9 @@ class Socket {
             // ssize_t Send(int sockfd, void *data, size_t len, int flg);
             ssize_t ret = send(_sockfd, buf, len, flg);
             if (ret < 0) {
+                if (errno == EAGAIN || errno == EINTR) {
+                    return 0;  //表示这次接收没有发送数据
+                }
                 ERR_LOG("SOCKET SEND FAILED!");
                 return -1;
             }
@@ -764,6 +767,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
         //描述符可读事件触发后调用的函数，接收socket数据放到接收缓冲区中，然后调用_message_callback 
         void HandleRead() {
             //1.接收socket的数据，放到缓冲区
+            //recv系统调用只能往一段连续裸内存里写数据，不认封装的_in_buffer类结构，所以先写入临时的缓冲区buf
             char buf[65536];
             int ret = _socket.NonBlockRecv(buf, 65536);
             if (ret < 0) {
@@ -771,7 +775,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 return ShutDownInLoop();
             }
             //这里的等于0表示的是没有读取到数据，而不是连接断开了，连接断开返回的是-1
-            //将数据放入输入缓冲区
+            //将数据放入输入缓冲区，写入之后顺便将写偏移向后移动
             _in_buffer.WriteAndPush(buf, ret);
             //2.调用message_callback进行业务处理
             if (_in_buffer.ReadAbleSize() > 0) {
@@ -781,7 +785,19 @@ class Connection : public std::enable_shared_from_this<Connection> {
             }
         }
         //描述符可写事件触发后调用的函数，将发送缓冲区的数据进行发送
-        void HandleWrite();
+        void HandleWrite() {
+            //_out_buffer中保存的数据就是要发送的数据
+            int ret = _socket.NonBlockSend(_out_buffer.ReadPosition(), _out_buffer.ReadAbleSize());
+            if (ret < 0) {
+                //发送错误就该关闭连接了
+                if (_in_buffer.ReadAbleSize()) {
+                    auto self = shared_from_this();
+                    _message_callback(self, &_in_buffer);
+                }
+                return ReleaseInLoop();  //这时候就是实际的关闭释放操作了
+            }
+            
+        }
         void HandleClose();  //描述符触发挂断事件
         void HandleError();  //描述符触发出错事件
         void HandleEvent();  //描述符触发任意事件
