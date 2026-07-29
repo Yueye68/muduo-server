@@ -747,6 +747,7 @@ using AnyEventCallback = std::function<void(const PtrConnection&)>;
 class Connection : public std::enable_shared_from_this<Connection> {
     private:
         int _conn_id;                   //连接的唯一ID，比那与连接的管理和查找
+        int _sockfd;
         EventLoop *_loop;
         //uint64_t _timer_id            //定时器ID，必须是唯一的，这块为了简化操作使用conn_id作为定时器ID
         int _sockid;                    //连接关联的文件描述符
@@ -889,19 +890,38 @@ class Connection : public std::enable_shared_from_this<Connection> {
         //启动非活跃连接超时规则
         void EnableInactiveReleaseInLoop(int sec) {
             //1.将判断标志 _enable_inactive_release 置为true
-            
+            _enable_inactive_release = true;
             //2.如果当前定时销毁任务已经存在，那就刷新延迟一下即可
+            if (_loop->HasTimer(_conn_id)) { return _loop->TimerRefresh(_conn_id); }
             //3.如果不存在定时销毁任务，则新增
+            _loop->TimerAdd(_conn_id, sec, std::bind(ReleaseInLoop, this));
         } 
-        void CancelInactiveReleaseInLoop(); 
-        void UpgradeInLoop(const Any &contect, 
+        void CancelInactiveReleaseInLoop() {
+            _enable_inactive_release = false;
+            if (_loop->HasTimer(_conn_id)) { return _loop->TimerCancel(_conn_id); }
+        }
+        void UpgradeInLoop(const Any &context, 
                            const ConnectedCallback &conn, 
                            const MessageCallback &msg,
                            const ClosedCallback &closed, 
-                           const AnyEventCallback &event);
+                           const AnyEventCallback &event) {
+            _context = context;
+            _connected_callback = conn;
+            _message_callback = msg;
+            _closed_callback = closed;
+            _anyevent_callback = event;
+        }
     public:
-        Connection(EventLoop *loop, uint64_t conn_id, int sockfd);
-        ~Connection();
+        Connection(EventLoop *loop, uint64_t conn_id, int sockfd):_conn_id(conn_id), _loop(loop),
+            _enable_inactive_release(false), _sockfd(sockfd), _socket(_sockfd), _statu(CONNECTING),
+            _channel(loop, _sockfd) {
+            _channel.SetReadCallback(std::bind(&Connection::HandleRead, this));
+            _channel.SetWriteCallback(std::bind(&Connection::HandleWrite, this));
+            _channel.SetCloseCallback(std::bind(&Connection::HandleClose, this));
+            _channel.SetErrorCallback(std::bind(&Connection::HandleError, this));
+            _channel.SetEventCallback(std::bind(&Connection::HandleEvent, this));
+        }
+        ~Connection() { DBG_LOG("RELEASE CONNECTION:%p", this); }
         int Fd();//获取管理的文件描述符
         int Id();//获取连接ID
         bool Connected();  //是否处于CONNECTED状态
