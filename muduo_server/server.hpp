@@ -657,6 +657,7 @@ class EventLoop {
         }                       
         //用于判断当前线程是否是EventLoop对应的线程  
         bool IsInLoop() { return _thread_id == std::this_thread::get_id(); }
+        void AssertInLoop() { assert(IsInLoop()); }
         //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列  
         void RunInLoop(const Functor &cb) {
             if (IsInLoop()) {
@@ -960,6 +961,9 @@ class Connection : public std::enable_shared_from_this<Connection> {
         //切换协议---重置上下文以及阶段性回调处理函数 -- 非数据安全
         void Upgrade(const Any &context, const ConnectedCallback &conn, const MessageCallback &msg,
                      const ClosedCallback &closed, const AnyEventCallback &event) {
+            //不允许像之前的函数交给线程池处理
+            //防备新的事件出发后，处理的时候，切换任务还没有被执行--会导致数据使用原协议处理了
+            _loop->AssertInLoop();  
             _loop->RunInLoop(std::bind(&Connection::UpgradeInLoop, this, context, conn, msg, closed, event));
         }
 };
@@ -971,7 +975,7 @@ void TimerWheel::TimerAdd(uint64_t id, uint32_t delay, const TaskFunc &cb) {
 }
 void TimerWheel::TimerRefresh(uint64_t id) {
     _loop->RunInLoop(std::bind(&TimerWheel::TimerRefreshInLoop, this, id));
-}
+} 
 void TimerWheel::TimerCancel(uint64_t id) {
     _loop->RunInLoop(std::bind(&TimerWheel::TimerCancelInLoop, this, id));
 }
