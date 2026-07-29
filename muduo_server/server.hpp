@@ -803,8 +803,8 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 return ReleaseInLoop();  //这时候就是实际的关闭释放操作了
             }
             _out_buffer.MoveReadOffset(ret); //将读偏移向后移动
-            if (_out_buffer.ReadAbleSize()) {
-                _channel.DisableWrite(); //关闭写事件监控
+            if (_out_buffer.ReadAbleSize() == 0) {
+                _channel.DisableWrite(); //没有数据发送了，关闭写事件监控
                 //如果当前是连接待关闭状态，则有数据，发送完数据释放连接，没有数据则直接释放
                 if (_statu == DISCONNECTING) {
                     return ReleaseInLoop();
@@ -886,7 +886,13 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 ReleaseInLoop();
             }
         }
-        void EnableInactiveReleaseInLoop(int sec);  
+        //启动非活跃连接超时规则
+        void EnableInactiveReleaseInLoop(int sec) {
+            //1.将判断标志 _enable_inactive_release 置为true
+            
+            //2.如果当前定时销毁任务已经存在，那就刷新延迟一下即可
+            //3.如果不存在定时销毁任务，则新增
+        } 
         void CancelInactiveReleaseInLoop(); 
         void UpgradeInLoop(const Any &contect, 
                            const ConnectedCallback &conn, 
