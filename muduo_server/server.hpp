@@ -860,10 +860,32 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 auto self = shared_from_this();
                 _server_closed_callback(self);
             }
-
         }     
-        void SendInLoop(char *data, size_t len);  
-        void ShutDownInLoop();
+        //这个接口并不是实际的发送接口，而是把数据放到了发送缓冲区，启动可写事件监控
+        void SendInLoop(char *data, size_t len) {
+            if (_statu == DISCONNECTED) return;
+            _out_buffer.WriteAndPush(data, len);
+            if (_channel.WriteAble() == false) {
+                _channel.EnableWrite();
+            }
+        }
+        //这个关闭操作并非实际的连接释放操作，需要判断还有没有数据待处理，待发送
+        void ShutDownInLoop() {
+            _statu = DISCONNECTING;  //设置连接为半关闭状态
+            if (_in_buffer.ReadAbleSize() > 0) {
+                auto self = shared_from_this();
+                _message_callback(self, &_in_buffer);
+            }
+            //要么就是写入数据的时候出错关闭，要么就是没有待发送数据，直接关闭
+            if (_out_buffer.ReadAbleSize() > 0) {
+                if (_channel.WriteAble() == false) {
+                    _channel.EnableRead();
+                }
+            }
+            if (_out_buffer.ReadAbleSize() == 0) {
+                ReleaseInLoop();
+            }
+        }
         void EnableInactiveReleaseInLoop(int sec);  
         void CancelInactiveReleaseInLoop(); 
         void UpgradeInLoop(const Any &contect, 
