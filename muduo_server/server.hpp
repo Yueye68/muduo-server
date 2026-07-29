@@ -922,23 +922,46 @@ class Connection : public std::enable_shared_from_this<Connection> {
             _channel.SetEventCallback(std::bind(&Connection::HandleEvent, this));
         }
         ~Connection() { DBG_LOG("RELEASE CONNECTION:%p", this); }
-        int Fd();//获取管理的文件描述符
-        int Id();//获取连接ID
-        bool Connected();  //是否处于CONNECTED状态
-        void SetContext(const Any &context); //设置上下文--连接建立完成时进行调用
-        Any *GetContext();                   //获取上下文，返回的是指针
-        void SetConnectedCallback(const ConnectedCallback &cb);
-        void SetMessageCallback(const MessageCallback &cb);
-        void SetClosedCallback(const ClosedCallback &cb);
-        void SetAnyEventCallback(const AnyEventCallback &cb);
-        void Established();   //连接建立就绪后，进行channel回调设置，启动读监控，调用_connected_callback
-        void Send(char *data, size_t len);   //发送数据，将数据放到发送缓冲区，启动写事件监控
-        void ShutDown(); //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
-        void EnableInactiveRelease(int sec);  //启动非活跃销毁
-        void CancelInactiveRelease();  //取消非活跃接口
-        //切换协议---重置上下文以及阶段性处理函数
-        void Upgrade(const Any &contect, const ConnectedCallback &conn, const MessageCallback &msg,
-                     const ClosedCallback &closed, const AnyEventCallback &event);
+        //获取管理的文件描述符
+        int Fd() { return _sockfd; }
+        //获取连接ID
+        int Id() { return _conn_id; }
+        //是否处于CONNECTED状态
+        bool Connected() { return (_statu == CONNECTED); }
+        //设置上下文--连接建立完成时进行调用
+        void SetContext(const Any &context) { _context = context; } 
+        //获取上下文，返回的是指针
+        Any *GetContext() { return &_context; }           
+        void SetConnectedCallback(const ConnectedCallback &cb) { _connected_callback = cb; }
+        void SetMessageCallback(const MessageCallback &cb) { _message_callback = cb; }
+        void SetClosedCallback(const ClosedCallback &cb) { _closed_callback = cb; }
+        void SetAnyEventCallback(const AnyEventCallback &cb) { _anyevent_callback = cb; }
+        void SetSrvClosedCallback(const ClosedCallback &cb) { _server_closed_callback = cb; }
+        //连接建立就绪后，进行channel回调设置，启动读监控，调用_connected_callback
+        void Established() {
+            _loop->RunInLoop(std::bind(&Connection::EstablishedInLoop, this));
+        }
+        //发送数据，将数据放到发送缓冲区，启动写事件监控
+        void Send(char *data, size_t len) {
+            _loop->RunInLoop(std::bind(&Connection::SendInLoop, this, data, len));
+        }
+        //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
+        void ShutDown() {
+            _loop->RunInLoop(std::bind(&Connection::ShutDownInLoop, this));
+        }
+        //启动非活跃销毁
+        void EnableInactiveRelease(int sec) {
+            _loop->RunInLoop(std::bind(&Connection::EnableInactiveReleaseInLoop, this, sec));
+        } 
+        //取消非活跃接口
+        void CancelInactiveRelease() {
+            _loop->RunInLoop(std::bind(&Connection::CancelInactiveReleaseInLoop, this));
+        }  
+        //切换协议---重置上下文以及阶段性回调处理函数 -- 非数据安全
+        void Upgrade(const Any &context, const ConnectedCallback &conn, const MessageCallback &msg,
+                     const ClosedCallback &closed, const AnyEventCallback &event) {
+            _loop->RunInLoop(std::bind(&Connection::UpgradeInLoop, this, context, conn, msg, closed, event));
+        }
 };
 
 void Channel::Remove() { _loop->RemoveEvent(this); }
