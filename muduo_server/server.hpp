@@ -362,14 +362,14 @@ class Channel {
         //事件处理，一旦连接触发了条件，就调用这个函数，自己触发了什么事件如何处理由自己决定  
         void HandleEvent() {
             if ((_revents & EPOLLIN) || (_revents & EPOLLRDHUP) || (_revents & EPOLLPRI)) {
+                if (_read_callback) _read_callback();
                 /*不管任何事件，都调用的回调函数*/
                 if (_event_callback) _event_callback();
-                if (_read_callback) _read_callback();
             }
             /*有可能会释放连接的操作事件，一次只处理一个*/
             if (_revents & EPOLLOUT) {
-                if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度
-                if (_write_callback) _write_callback();                
+                if (_write_callback) _write_callback(); 
+                if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度               
             }else if (_revents & EPOLLERR) {
                 if (_event_callback) _event_callback();
                 if (_error_callback) _error_callback();  //一旦出错，就会释放连接，因此要放到前边调用任意回调
@@ -864,7 +864,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             }
         }     
         //这个接口并不是实际的发送接口，而是把数据放到了发送缓冲区，启动可写事件监控
-        void SendInLoop(char *data, size_t len) {
+        void SendInLoop(const char *data, size_t len) {
             if (_statu == DISCONNECTED) return;
             _out_buffer.WriteAndPush(data, len);
             if (_channel.WriteAble() == false) {
@@ -881,7 +881,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             //要么就是写入数据的时候出错关闭，要么就是没有待发送数据，直接关闭
             if (_out_buffer.ReadAbleSize() > 0) {
                 if (_channel.WriteAble() == false) {
-                    _channel.EnableRead();
+                    _channel.EnableWrite();
                 }
             }
             if (_out_buffer.ReadAbleSize() == 0) {
@@ -895,7 +895,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             //2.如果当前定时销毁任务已经存在，那就刷新延迟一下即可
             if (_loop->HasTimer(_conn_id)) { return _loop->TimerRefresh(_conn_id); }
             //3.如果不存在定时销毁任务，则新增
-            _loop->TimerAdd(_conn_id, sec, std::bind(ReleaseInLoop, this));
+            _loop->TimerAdd(_conn_id, sec, std::bind(&Connection::ReleaseInLoop, this));
         } 
         void CancelInactiveReleaseInLoop() {
             _enable_inactive_release = false;
@@ -943,7 +943,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             _loop->RunInLoop(std::bind(&Connection::EstablishedInLoop, this));
         }
         //发送数据，将数据放到发送缓冲区，启动写事件监控
-        void Send(char *data, size_t len) {
+        void Send(const char *data, size_t len) {
             _loop->RunInLoop(std::bind(&Connection::SendInLoop, this, data, len));
         }
         //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
