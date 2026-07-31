@@ -685,6 +685,11 @@ class EventLoop {
         bool HasTimer(uint64_t id) { return _timer_wheel.HasTimer(id); }
 };
 
+class LoopThread {
+    private:
+        
+};
+
 class Any {
 private:
     class holder {
@@ -864,9 +869,9 @@ class Connection : public std::enable_shared_from_this<Connection> {
             }
         }     
         //这个接口并不是实际的发送接口，而是把数据放到了发送缓冲区，启动可写事件监控
-        void SendInLoop(const char *data, size_t len) {
+        void SendInLoop(const Buffer buf) {
             if (_statu == DISCONNECTED) return;
-            _out_buffer.WriteAndPush(data, len);
+            _out_buffer.WriteBufferAndPush(buf);
             if (_channel.WriteAble() == false) {
                 _channel.EnableWrite();
             }
@@ -944,7 +949,11 @@ class Connection : public std::enable_shared_from_this<Connection> {
         }
         //发送数据，将数据放到发送缓冲区，启动写事件监控
         void Send(const char *data, size_t len) {
-            _loop->RunInLoop(std::bind(&Connection::SendInLoop, this, data, len));
+            //外界传入的data，可能是一个临时的空间，我们现在只是把发送操作压入了任务池，有可能并没有被立即执行
+            //因此有可能执行的时候，data指向的空间有可能被释放掉了
+            Buffer buf;
+            buf.WriteAndPush(data, len);
+            _loop->RunInLoop(std::bind(&Connection::SendInLoop, this, buf));
         }
         //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
         void ShutDown() {
@@ -966,6 +975,39 @@ class Connection : public std::enable_shared_from_this<Connection> {
             _loop->AssertInLoop();  
             _loop->RunInLoop(std::bind(&Connection::UpgradeInLoop, this, context, conn, msg, closed, event));
         }
+};
+
+class Acceptor {
+    private:
+        Socket _socket;    //用于创建监听套接字
+        EventLoop *_loop;   //用于对监听套接字进行事件监控
+        Channel _channel;  //用于对监听套接字进行事件管理
+
+        using AcceptCallback = std::function<void(int)>;
+        AcceptCallback _accept_callback;
+    private:
+        /*监听套接字的读事件回调处理函数---获取新连接，调用_accept_callback函数进行新连接处理*/
+        void HandleRead() {
+            int newfd = _socket.Accept();
+            if (newfd < 0) {
+                return ;
+            }
+            if (_accept_callback) _accept_callback(newfd);
+        }
+        int CreateServer(int port) {
+            bool ret = _socket.CreateServer(port);
+            assert(ret == true);
+            return _socket.Fd();
+        } 
+    public:
+        /*不能将启动读事件监控，放到构造函数中，必须在设置回调函数后，再去启动*/
+        /*否则有可能造成启动监控后，立即有事件处理的时候，回调函数还没有设置：新连接得不到处理，且资源泄漏（没有任何代码关闭这个fd，fd丢失）*/
+        Acceptor(EventLoop *loop, int port):_loop(loop), _socket(CreateServer(port)),
+            _channel(_loop, _socket.Fd()) {
+            _channel.SetReadCallback(std::bind(&Acceptor::HandleRead, this));
+        }
+        void SetAcceptCallback(const AcceptCallback &cb) { _accept_callback = cb; }
+        void Listen() { _channel.EnableRead(); }
 };
 
 void Channel::Remove() { _loop->RemoveEvent(this); }
