@@ -33,7 +33,7 @@
     struct tm *ltm = localtime(&t);                                                     \
     char tmp[32] = {0};                                                                 \
     strftime(tmp, 31, "%H:%M:%S", ltm);                                                 \
-    fprintf(stdout, "[%s %s:%d]" format "\n", tmp, __FILE__, __LINE__, ##__VA_ARGS__);  \
+    fprintf(stdout, "[%p %s %s:%d]" format "\n", (void *)pthread_self(), tmp, __FILE__, __LINE__, ##__VA_ARGS__);  \
 }while(0)
 
 #define INF_LOG(format, ...) LOG(INF, format, ##__VA_ARGS__)
@@ -649,12 +649,14 @@ class EventLoop {
         } 
         //三步走--事件监控->就绪事件处理->执行任务
         void Start() {
-            std::vector<Channel *> actives;
-            _poller.Poll(&actives);         //获取事件信息
-            for (auto &channel : actives) {
-                channel->HandleEvent();     //处理事件
+            while (1) {
+                std::vector<Channel *> actives;
+                _poller.Poll(&actives);         //获取事件信息
+                for (auto &channel : actives) {
+                    channel->HandleEvent();     //处理事件
+                }
+                RunAllTask();
             }
-            RunAllTask();
         }                       
         //用于判断当前线程是否是EventLoop对应的线程  
         bool IsInLoop() { return _thread_id == std::this_thread::get_id(); }
@@ -694,13 +696,29 @@ class LoopThread {
         EventLoop *_loop;              //EventLoop指针变量，这个对象需要在线程内实例化
         std::thread _thread;           //EventLoop对应的线程
     private:
-        /*实例化 EventLoop 对象，并且开始运行EventLoop模块功能*/
-        void ThreadEntry();
+        /*实例化 EventLoop 对象，唤醒_cond上有可能堵塞的线程，并且开始运行EventLoop模块功能*/
+        void ThreadEntry() {
+            EventLoop loop;
+            {
+                std::unique_lock<std::mutex> _lock(_mutex);
+                _loop = &loop;
+                _cond.notify_all();
+            }
+            loop.Start();
+        }
     public:
         /*创建线程，设定线程入口函数*/
-        LoopThread();
+        LoopThread():_loop(nullptr), _thread(std::bind(&LoopThread::ThreadEntry, this)) {};
         /*返回当前线程关联的EventLoop对象指针*/
-        EventLoop *GetLoop();
+        EventLoop *GetLoop() {
+            EventLoop *loop;
+            {
+                std::unique_lock<std::mutex> lock(_mutex);  //加锁
+                _cond.wait(lock, [&](){ return _loop != nullptr; }); //loop为nullptr就一直堵塞
+                loop = _loop;
+            }
+            return loop;
+        }
 };
 
 class Any {
