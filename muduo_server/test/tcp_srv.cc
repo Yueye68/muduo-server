@@ -2,9 +2,8 @@
 
 std::unordered_map<uint64_t, PtrConnection> _conns;
 uint64_t conn_id = 0;
-std::vector<LoopThread> threads(2);
-int next_loop = 0;
 EventLoop base_loop;
+LoopThreadPool *loop_pool;
 
 void ConnectionDestory(const PtrConnection &conn) {
     _conns.erase(conn->Id());
@@ -21,8 +20,7 @@ void OnMessage(const PtrConnection &conn, Buffer *buf) {
 }
 void NewConnection(int fd) {
     conn_id++;
-    next_loop = (next_loop + 1) % 2;
-    PtrConnection conn(new Connection(threads[next_loop].GetLoop(), conn_id, fd));  
+    PtrConnection conn(new Connection(loop_pool->NextLoop(), conn_id, fd));  
     //连接内部传的参数，不需要我们去传
     conn->SetMessageCallback(std::bind(OnMessage, std::placeholders::_1, std::placeholders::_2));  
     conn->SetSrvClosedCallback(std::bind(ConnectionDestory, std::placeholders::_1)); 
@@ -34,12 +32,13 @@ void NewConnection(int fd) {
 }
 
 int main() {
+    loop_pool = new LoopThreadPool(&base_loop);
+    loop_pool->SetThreadCount(2);
+    loop_pool->Create();
     Acceptor acceptor(&base_loop, 8080);
     //回调中，获取新连接，为新连接创建Channel并且添加监控
     acceptor.SetAcceptCallback(std::bind(NewConnection, std::placeholders::_1));
     acceptor.Listen();
-    while (1) {
-        base_loop.Start();
-    }
+    base_loop.Start(); 
     return 0;
 }
