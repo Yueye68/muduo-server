@@ -721,6 +721,20 @@ class LoopThread {
         }
 };
 
+class LoopThreadPool {
+    private:
+        int _thread_count;//从属线程的数量
+        int next_idx;
+        EventLoop *base_loop;//主EventLoop，运行在主线程，从属线程数量为0，则所有操作都在_base_loop中进行
+        std::vector<LoopThread *> _threads;//保存所有的LoopThread对象
+        std::vector<EventLoop *> _loops;//从属线程数量大于0则从_loops中进行线程EventLoop分配
+    public:
+        LoopThreadPool();
+        void SetThreadCount(int count);  //设置线程数量
+        void Create();  //创建从属线程
+        EventLoop *NextLoop();
+};
+
 class Any {
 private:
     class holder {
