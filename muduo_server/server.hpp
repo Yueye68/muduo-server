@@ -363,14 +363,14 @@ class Channel {
         //事件处理，一旦连接触发了条件，就调用这个函数，自己触发了什么事件如何处理由自己决定  
         void HandleEvent() {
             if ((_revents & EPOLLIN) || (_revents & EPOLLRDHUP) || (_revents & EPOLLPRI)) {
-                if (_read_callback) _read_callback();
                 /*不管任何事件，都调用的回调函数*/
                 if (_event_callback) _event_callback();
+                if (_read_callback) _read_callback();
             }
             /*有可能会释放连接的操作事件，一次只处理一个*/
             if (_revents & EPOLLOUT) {
-                if (_write_callback) _write_callback(); 
                 if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度               
+                if (_write_callback) _write_callback(); 
             }else if (_revents & EPOLLERR) {
                 if (_event_callback) _event_callback();
                 if (_error_callback) _error_callback();  //一旦出错，就会释放连接，因此要放到前边调用任意回调
@@ -1038,36 +1038,30 @@ class Connection : public std::enable_shared_from_this<Connection> {
 };
 
 class Acceptor {
-    private:
-        Socket _socket;    //用于创建监听套接字
-        EventLoop *_loop;   //用于对监听套接字进行事件监控
-        Channel _channel;  //用于对监听套接字进行事件管理
+private:
+    Socket _socket;
+    EventLoop *_loop;
+    std::unique_ptr<Channel> _channel;   // 智能指针
 
-        using AcceptCallback = std::function<void(int)>;
-        AcceptCallback _accept_callback;
-    private:
-        /*监听套接字的读事件回调处理函数---获取新连接，调用_accept_callback函数进行新连接处理*/
-        void HandleRead() {
-            int newfd = _socket.Accept();
-            if (newfd < 0) {
-                return ;
-            }
-            if (_accept_callback) _accept_callback(newfd);
-        }
-        int CreateServer(int port) {
-            bool ret = _socket.CreateServer(port);
-            assert(ret == true);
-            return _socket.Fd();
-        } 
-    public:
-        /*不能将启动读事件监控，放到构造函数中，必须在设置回调函数后，再去启动*/
-        /*否则有可能造成启动监控后，立即有事件处理的时候，回调函数还没有设置：新连接得不到处理，且资源泄漏（没有任何代码关闭这个fd，fd丢失）*/
-        Acceptor(EventLoop *loop, int port):_loop(loop), _socket(CreateServer(port)),
-            _channel(_loop, _socket.Fd()) {
-            _channel.SetReadCallback(std::bind(&Acceptor::HandleRead, this));
-        }
-        void SetAcceptCallback(const AcceptCallback &cb) { _accept_callback = cb; }
-        void Listen() { _channel.EnableRead(); }
+    using AcceptCallback = std::function<void(int)>;
+    AcceptCallback _accept_callback;
+
+    void HandleRead() {
+        int newfd = _socket.Accept();
+        if (newfd < 0) return;
+        if (_accept_callback) _accept_callback(newfd);
+    }
+
+public:
+    Acceptor(EventLoop *loop, int port) : _loop(loop) {
+        bool ret = _socket.CreateServer(port);
+        assert(ret);
+        _channel = std::make_unique<Channel>(_loop, _socket.Fd());
+        _channel->SetReadCallback(std::bind(&Acceptor::HandleRead, this));
+    }
+
+    void SetAcceptCallback(const AcceptCallback &cb) { _accept_callback = cb; }
+    void Listen() { _channel->EnableRead(); }   // 使用 -> 调用
 };
 
 class TcpServer {
@@ -1122,11 +1116,12 @@ class TcpServer {
     public:
         TcpServer(int port):_port(port), _next_id(0), _enable_inactive_release(false),
                             _acceptor(&_baseloop, port), _pool(&_baseloop) {
-            _pool.Create();  //创建线程池中的从属线程
             _acceptor.SetAcceptCallback(std::bind(&TcpServer::NewConnection, this, std::placeholders::_1));
             _acceptor.Listen();  //将监听套接字挂到_baseloop上
         }
-        void SetThreadCount(int count) { _pool.SetThreadCount(count); }
+        void SetThreadCount(int count) { 
+            _pool.SetThreadCount(count);
+        }
         void SetConnectedCallback(const ConnectedCallback &cb) { _connected_callback = cb; }
         void SetMessageCallback(const MessageCallback &cb) { _message_callback = cb; }
         void SetClosedCallback(const ClosedCallback &cb) { _closed_callback = cb; }
@@ -1136,7 +1131,7 @@ class TcpServer {
         void RunAfter(const Functor &task, int delay) {
             _baseloop.RunInLoop(std::bind(&TcpServer::RunAfterInLoop, this, task, delay));
         }
-        void Start() { _baseloop.Start(); }
+        void Start() { _pool.Create(); _baseloop.Start(); }
 };
 
 void Channel::Remove() { _loop->RemoveEvent(this); }
