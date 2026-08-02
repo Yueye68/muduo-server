@@ -1070,6 +1070,39 @@ class Acceptor {
         void Listen() { _channel.EnableRead(); }
 };
 
+class TcpServer {
+    private:
+        uint64_t _conn_id; //这是自动增长的连续ID
+        int _timeout;      //这是非活跃连接的统计时间---多长时间无通信就是非活跃连接
+        bool _enable_inactive_release;  //是否启动了非活跃连接超时销毁的判断标志
+        Acceptor _acceptor;     //这是监听套接字的管理对象
+        EventLoop _baseloop;    //这是主线程的EventLoop对象，负责监听事件的处理
+        LoopThreadPool _loops;  //这是从属EventLoop线程池
+        std::unordered_map<uint64_t, PtrConnection> _conns;  //保存管理所有连接对应的shared_ptr对象
+        
+        using ConnectedCallback = std::function<void(const PtrConnection&)>;
+        using MessageCallback = std::function<void(const PtrConnection&, Buffer *)>;
+        using ClosedCallback = std::function<void(const PtrConnection&)>;
+        using AnyEventCallback = std::function<void(const PtrConnection&)>;
+        ConnectedCallback _connected_callback;
+        MessageCallback _message_callback;
+        ClosedCallback _closed_callback;
+        AnyEventCallback _anyevent_callback;
+    private:
+        void NewConnection(int fd);  //为新连接构造一个Connection进行管理
+        void RemoveConnection();     //从管理Connection的_conns中移除连接信息
+    public:
+        TcpServer();
+        void SetThreadCount(int count);
+        void SetConnectedCallback(const ConnectedCallback &cb) { _connected_callback = cb; }
+        void SetMessageCallback(const MessageCallback &cb) { _message_callback = cb; }
+        void SetClosedCallback(const ClosedCallback &cb) { _closed_callback = cb; }
+        void SetAnyEventCallback(const AnyEventCallback &cb) { _anyevent_callback = cb; }
+        void EnableInactiveRelease(int timeout);
+        void RunAfter(const Functor &task, int delay);//用于添加一个定时任务
+        void Start();
+};
+
 void Channel::Remove() { _loop->RemoveEvent(this); }
 void Channel::Update() { _loop->UpdateEvent(this); }
 void TimerWheel::TimerAdd(uint64_t id, uint32_t delay, const TaskFunc &cb) {
