@@ -1,3 +1,5 @@
+#ifndef __M_SERVER_H__
+#define __M_SERVER_H__
 #include <iostream>
 #include <vector>
 #include <cstring>
@@ -13,6 +15,7 @@
 #include <condition_variable>
 #include <unistd.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/types.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
@@ -1145,3 +1148,14 @@ void TimerWheel::TimerRefresh(uint64_t id) {
 void TimerWheel::TimerCancel(uint64_t id) {
     _loop->RunInLoop(std::bind(&TimerWheel::TimerCancelInLoop, this, id));
 }
+
+class NetWork {
+    public:
+        NetWork() {
+            DBG_LOG("SIGPIPE INTI");
+            signal(SIGPIPE, SIG_IGN);
+        }
+};
+
+static NetWork nw;
+#endif
