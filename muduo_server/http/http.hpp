@@ -22,8 +22,27 @@ class Util {
             }
             return active.size();
         }
-        //读取文件内容
-        static bool ReadFile();
+        //读取文件内容，将读取内容放到一个string中
+        //为什么不直接用Buffer呢，因为read函数没有实现自定义的读取，我们需要在栈上再开辟一个string拷贝转移到Buffer里面，两倍开销太大
+        static bool ReadFile(const std::string &filename, std::string *buf) {
+            std::ifstream ifs(filename, std::ios::binary); //以二进制模式读取文件全部内容，存入Buffer缓冲区
+            if (ifs.is_open() == false) {
+                ERR_LOG("OPEN %s FILE FAILED!!", filename.c_str());
+                return;
+            }
+            ssize_t fsize = 0;
+            ifs.seekg(0, ifs.end);  //跳转读写位置到末尾
+            fsize = ifs.tellg();    //获取当前读写位置相对于起始位置的偏移量，从末尾偏移刚好就是文件大小
+            ifs.seekg(0, ifs.beg);  //跳转到起始位置
+            std::string str;
+            buf->resize(fsize);      //开辟文件大小空间
+            ifs.read(&(*buf)[0], fsize);  //c_str()是const char*指针，不能将数据读入str中;
+            if (ifs.good() == false) {
+                ERR_LOG("READ %s FILE FAILED!!", filename.c_str());
+                return false;
+            }
+            return true;
+        }
         //向文件写入数据
         static bool WriteFile();
         //URL编码
