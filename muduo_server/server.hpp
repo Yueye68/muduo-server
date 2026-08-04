@@ -1041,30 +1041,30 @@ class Connection : public std::enable_shared_from_this<Connection> {
 };
 
 class Acceptor {
-private:
-    Socket _socket;
-    EventLoop *_loop;
-    std::unique_ptr<Channel> _channel;   // 智能指针
+    private:
+        Socket _socket;
+        EventLoop *_loop;
+        std::unique_ptr<Channel> _channel;   // 智能指针
 
-    using AcceptCallback = std::function<void(int)>;
-    AcceptCallback _accept_callback;
-
-    void HandleRead() {
-        int newfd = _socket.Accept();
-        if (newfd < 0) return;
-        if (_accept_callback) _accept_callback(newfd);
-    }
-
-public:
-    Acceptor(EventLoop *loop, int port) : _loop(loop) {
-        bool ret = _socket.CreateServer(port);
-        assert(ret);
-        _channel = std::make_unique<Channel>(_loop, _socket.Fd());
-        _channel->SetReadCallback(std::bind(&Acceptor::HandleRead, this));
-    }
-
-    void SetAcceptCallback(const AcceptCallback &cb) { _accept_callback = cb; }
-    void Listen() { _channel->EnableRead(); }   // 使用 -> 调用
+        using AcceptCallback = std::function<void(int)>;
+        AcceptCallback _accept_callback;
+    private:
+        void HandleRead() {
+            int newfd = _socket.Accept();
+            if (newfd < 0) return;
+            if (_accept_callback) _accept_callback(newfd);
+        }
+    public:
+        /*不能将启动读事件监控，放到构造函数中，必须在设置回调函数后，再去启动*/
+        /*否则有可能造成启动监控后，立即有事件处理的时候，回调函数还没有设置：新连接得不到处理，且资源泄漏（没有任何代码关闭这个fd，fd丢失）*/
+        Acceptor(EventLoop *loop, int port) : _loop(loop) {
+            bool ret = _socket.CreateServer(port);
+            assert(ret);
+            _channel = std::make_unique<Channel>(_loop, _socket.Fd());   //智能指针延迟构造
+            _channel->SetReadCallback(std::bind(&Acceptor::HandleRead, this));
+        }
+        void SetAcceptCallback(const AcceptCallback &cb) { _accept_callback = cb; }
+        void Listen() { _channel->EnableRead(); }   // 使用 -> 调用
 };
 
 class TcpServer {
