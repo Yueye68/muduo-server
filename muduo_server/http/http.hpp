@@ -6,12 +6,12 @@ class Util {
         static size_t Split(const std::string &src, const std::string &sep, std::vector<std::string> *arry) {
             size_t offset = 0;
             while (offset < src.size()) {
-                size_t pos = str.find(src, offset);//在src字符串偏移量offset处，开始向后查找sep字符/字串，返回查找到的位置
+                size_t pos = src.find(src, offset);//在src字符串偏移量offset处，开始向后查找sep字符/字串，返回查找到的位置
                 if (pos == std::string::npos) {//没找到特定的字符
                     //将剩余的部分当作一个字串，放入arry中
                     std::string seg = src.substr(offset);
                     if (!seg.empty()) arry->emplace_back();
-                    return active.size();
+                    return arry->size();
                 }
                 if (pos == offset) {
                     offset = pos + sep.size();
@@ -20,7 +20,7 @@ class Util {
                 arry->emplace_back(src.substr(offset, pos - offset));
                 offset = pos + sep.size();
             }
-            return active.size();
+            return arry->size();
         }
         //读取文件内容，将读取内容放到一个string中
         //为什么不直接用Buffer呢，因为read函数没有实现自定义的读取，我们需要在栈上再开辟一个string拷贝转移到Buffer里面，两倍开销太大
@@ -28,7 +28,7 @@ class Util {
             std::ifstream ifs(filename, std::ios::binary); //以二进制模式读取文件全部内容，存入Buffer缓冲区
             if (ifs.is_open() == false) {
                 ERR_LOG("OPEN %s FILE FAILED!!", filename.c_str());
-                return;
+                return false;
             }
             ssize_t fsize = 0;
             ifs.seekg(0, ifs.end);  //跳转读写位置到末尾
@@ -45,7 +45,7 @@ class Util {
         }
         //向文件写入数据
         static bool WriteFile(const std::string &filename, const std::string &buf) {
-            std::ofstream ofs(fiename, std::ios::binary | std::ios::trunc); //二进制写入，加截断处理（原数据覆盖）
+            std::ofstream ofs(filename, std::ios::binary | std::ios::trunc); //二进制写入，加截断处理（原数据覆盖）
             if (ofs.is_open() == false) {
                 ERR_LOG("OPEN %s FILE FAILED!!", filename.c_str());
                 return false;
@@ -93,18 +93,19 @@ class Util {
             std::string res;
             for (int i = 0; i < url.size(); i++) {
                 if (url[i] == '+' && convert_plus_to_space) {
-                    ret += ' ';
+                    res += ' ';
                     continue;
                 }
                 if (url[i] == '%' && (i + 2) < url.size()) {
                     char v1 = HEXTOI(url[i + 1]);
                     char v2 = HEXTOI(url[i + 2]);
                     char v = (v1 << 4) + v2;
-                    ret += v;
+                    res += v;
                     i += 2;
                     continue;
                 }
                 res += url[i];
+            }
             return res;
         }
         //响应状态码的描述信息获取
@@ -173,12 +174,12 @@ class Util {
                 {508,   "Loop Detected"},
                 {510,   "Not Extended"},
                 {511,   "Network Authentication Required"}
-            }
+            };
             auto it = _statu_msg.find(statu);
             if (it != _statu_msg.end()) {
                 return it->second;
             }
-            return "Unknow"
+            return "Unknow";
         }
         //根据文件后缀名获取文件mime
         static std::string ExtMime(const std::string &filename) {
@@ -254,7 +255,7 @@ class Util {
                 {".3gp",    "video/3gpp"},
                 {".3g2",    "video/3gpp2"},
                 {".7z",     "application/x-7z-compressed"}
-            }
+            };
             //先获取文件扩展名
             size_t pos = filename.find_last_of('.');
             if (pos == std::string::npos) {
@@ -270,7 +271,7 @@ class Util {
         }
         //判断一个文件是否是一个目录
         static bool IsDirectory(const std::string &filename) {
-            struct statu st;
+            struct stat st;
             int ret = stat(filename.c_str(), &st);
             if (ret < 0) {
                 return false;
@@ -279,7 +280,7 @@ class Util {
         }
         //判断一个文件是否是一个普通文件
         static bool IsRegularFile(const std::string &filename) { 
-            struct statu st;
+            struct stat st;
             int ret = stat(filename.c_str(), &st);
             if (ret < 0) {
                 return false;
@@ -289,7 +290,7 @@ class Util {
         //http请求的资源路径有效性判断
         static bool ValidPath(const std::string &path) {
             std::vector<std::string> subdir;
-            Split(path, "/", &sudir);
+            Split(path, "/", &subdir);
             int level = 0;
             for (auto &dir : subdir) {
                 if (dir == "..") {

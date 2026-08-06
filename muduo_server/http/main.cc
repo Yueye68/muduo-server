@@ -1,5 +1,6 @@
-#inlcude "http.hpp"
+#include "http.hpp"
 
-int mian() {
+int main() {
+
 	return 0;
 }
