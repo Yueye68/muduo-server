@@ -6,11 +6,11 @@ class Util {
         static size_t Split(const std::string &src, const std::string &sep, std::vector<std::string> *arry) {
             size_t offset = 0;
             while (offset < src.size()) {
-                size_t pos = src.find(src, offset);//在src字符串偏移量offset处，开始向后查找sep字符/字串，返回查找到的位置
+                size_t pos = src.find(sep, offset);//在src字符串偏移量offset处，开始向后查找sep字符/字串，返回查找到的位置
                 if (pos == std::string::npos) {//没找到特定的字符
                     //将剩余的部分当作一个字串，放入arry中
                     std::string seg = src.substr(offset);
-                    if (!seg.empty()) arry->emplace_back();
+                    if (!seg.empty()) arry->emplace_back(seg);
                     return arry->size();
                 }
                 if (pos == offset) {
@@ -67,8 +67,10 @@ class Util {
             for (auto &c : url) {
                 if (c == '.' || c == '-' || c == '_' || c == '~' || isalnum(c)) {
                     res += c;
+                    continue;
                 }else if (c == ' ' && convert_space_to_plus) {
                     res += '+';
+                    continue;
                 }
                 //剩下的字符都是需要编码成为 %HH 格式
                 char tmp[4] = {0};
@@ -88,7 +90,7 @@ class Util {
             return -1;
         }
         //URL解码
-        static std::string UrlDncodde(const std::string &url, bool convert_plus_to_space) {
+        static std::string UrlDecodde(const std::string &url, bool convert_plus_to_space) {
             //遇到了%，则将紧随其后的2的字符，转换为数字，第一个数字左移4位，然后加上第二个数字 + -> 2b  %2b->2 << 4 + 11
             std::string res;
             for (int i = 0; i < url.size(); i++) {
@@ -110,7 +112,7 @@ class Util {
         }
         //响应状态码的描述信息获取
         static std::string StatuDesc(int statu) {
-            std::unordered_map<int, std::string> _statu_msg = {
+            static std::unordered_map<int, std::string> _statu_msg = {
                 {100,   "Continue"},
                 {101,   "Switching Protocols"},
                 {102,   "Processing"},
@@ -179,11 +181,11 @@ class Util {
             if (it != _statu_msg.end()) {
                 return it->second;
             }
-            return "Unknow";
+            return "Unknown";
         }
         //根据文件后缀名获取文件mime
         static std::string ExtMime(const std::string &filename) {
-            std::unordered_map<std::string, std::string> _mime_msg = {
+            static std::unordered_map<std::string, std::string> _mime_msg = {
                 {".acc",    "audio/acc"},
                 {".abw",    "application/x-abiword"},
                 {".arc",    "application/x-freearc"},
