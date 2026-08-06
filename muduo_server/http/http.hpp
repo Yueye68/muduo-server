@@ -3,7 +3,7 @@
 class Util {
     public:
         //字符串分割函数，将src字符串按照sep字符串进行分割，得到各个子串放到arry中，最终返回子串的数量
-        size_t Split(const std::string &src, const std::string &sep, std::vector<std::string> *arry) {
+        static size_t Split(const std::string &src, const std::string &sep, std::vector<std::string> *arry) {
             size_t offset = 0;
             while (offset < src.size()) {
                 size_t pos = str.find(src, offset);//在src字符串偏移量offset处，开始向后查找sep字符/字串，返回查找到的位置
@@ -269,9 +269,38 @@ class Util {
             return "application/octet-stream";
         }
         //判断一个文件是否是一个目录
-        static bool IsDirectory();
+        static bool IsDirectory(const std::string &filename) {
+            struct statu st;
+            int ret = stat(filename.c_str(), &st);
+            if (ret < 0) {
+                return false;
+            }
+            return S_ISDIR(st.st_mode);
+        }
         //判断一个文件是否是一个普通文件
-        static bool IsRegularFile();
+        static bool IsRegularFile(const std::string &filename) { 
+            struct statu st;
+            int ret = stat(filename.c_str(), &st);
+            if (ret < 0) {
+                return false;
+            }
+            return S_ISREG(st.st_mode);
+        }
         //http请求的资源路径有效性判断
-        static bool ValidPath();
+        static bool ValidPath(const std::string &path) {
+            std::vector<std::string> subdir;
+            Split(path, "/", &sudir);
+            int level = 0;
+            for (auto &dir : subdir) {
+                if (dir == "..") {
+                    level--;   //任意一层走出相对根目录，就认为有问题
+                    if (level < 0) return false;
+                }else if (dir == ".") {
+                    continue;
+                }else {
+                    level++;
+                }
+            }
+            return true;
+        }
 };
