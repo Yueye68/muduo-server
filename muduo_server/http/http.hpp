@@ -4,6 +4,7 @@ class Util {
     public:
         //字符串分割函数，将src字符串按照sep字符串进行分割，得到各个子串放到arry中，最终返回子串的数量
         static size_t Split(const std::string &src, const std::string &sep, std::vector<std::string> *arry) {
+            arry->clear();
             size_t offset = 0;
             while (offset < src.size()) {
                 size_t pos = src.find(sep, offset);//在src字符串偏移量offset处，开始向后查找sep字符/字串，返回查找到的位置
@@ -30,13 +31,11 @@ class Util {
                 ERR_LOG("OPEN %s FILE FAILED!!", filename.c_str());
                 return false;
             }
-            ssize_t fsize = 0;
             ifs.seekg(0, ifs.end);  //跳转读写位置到末尾
-            fsize = ifs.tellg();    //获取当前读写位置相对于起始位置的偏移量，从末尾偏移刚好就是文件大小
+            auto fsize = ifs.tellg();    //获取当前读写位置相对于起始位置的偏移量，从末尾偏移刚好就是文件大小
             ifs.seekg(0, ifs.beg);  //跳转到起始位置
-            std::string str;
-            buf->resize(fsize);      //开辟文件大小空间
-            ifs.read(&(*buf)[0], fsize);  //c_str()是const char*指针，不能将数据读入str中;
+            buf->resize(static_cast<size_t>(fsize));      //开辟文件大小空间
+            ifs.read(buf->data(), static_cast<std::streamsize>(fsize));  //c_str()是const char*指针，不能将数据读入str中;
             if (ifs.good() == false) {
                 ERR_LOG("READ %s FILE FAILED!!", filename.c_str());
                 return false;
@@ -90,7 +89,7 @@ class Util {
             return -1;
         }
         //URL解码
-        static std::string UrlDecodde(const std::string &url, bool convert_plus_to_space) {
+        static std::string UrlDecode(const std::string &url, bool convert_plus_to_space) {
             //遇到了%，则将紧随其后的2的字符，转换为数字，第一个数字左移4位，然后加上第二个数字 + -> 2b  %2b->2 << 4 + 11
             std::string res;
             for (int i = 0; i < url.size(); i++) {
@@ -99,9 +98,13 @@ class Util {
                     continue;
                 }
                 if (url[i] == '%' && (i + 2) < url.size()) {
-                    char v1 = HEXTOI(url[i + 1]);
-                    char v2 = HEXTOI(url[i + 2]);
-                    char v = (v1 << 4) + v2;
+                    int v1 = HEXTOI(url[i + 1]);
+                    int v2 = HEXTOI(url[i + 2]);
+                    if (v1 == -1 || v2 == -1) {
+                        res += url[i];  //直接不解析，避免出现乱码校验麻烦
+                        continue;
+                    }
+                    char v = static_cast<char>((v1 << 4) + v2);
                     res += v;
                     i += 2;
                     continue;
@@ -305,5 +308,85 @@ class Util {
                 }
             }
             return true;
+        }
+};
+
+class HttpRequest {
+    public:
+        std::string _method;   //请求方法
+        std::string _path;     //资源路径
+        std::string _version;  //协议版本
+        std::string _body;     //请求正文
+        std::smatch _matches;  //资源路径的正则提取数据
+        std::unordered_map<std::string, std::string> _headers;  //头部字段
+        std::unordered_map<std::string, std::string> _params;   //查询字符串
+    public:
+        //重置，与Any _context上下文关联
+        void ReSet() {
+            _method.clear();
+            _path.clear();
+            _version.clear();
+            _body.clear();
+            std::smatch match;
+            _matches.swap(match);
+            _headers.clear();
+            _params.clear();
+        }
+        //插入头部字段
+        void SetHeader(const std::string &key, const std::string &val) {
+            _headers.insert(std::make_pair(key, val));
+        }
+        //判断是否存在指定头部字段
+        bool HasHeader(const std::string &key) {
+            auto it = _headers.find(key);
+            if (it == _headers.end()) {
+                return false;
+            }
+            return true;
+        }
+        //获取指定头部字段的值
+        std::string GetHeader(const std::string &key) {
+            auto it = _headers.end();
+            if (it == _headers.end()) {
+                return "";
+            }
+            return it->second;
+        }
+        //插入查询字符串
+        void SetParam(const std::string &key, const std::string &val) {
+            _params.insert(std::make_pair(key, val));
+        }
+        //判断是否有某个指定的查询字符串
+        bool HasParam(const std::string &key) {
+            auto it = _params.find(key);
+            if (it == _params.end()) {
+                return false;
+            }
+            return true;
+        }
+        //获取指定的查询字符串
+        std::string GetParam(const std::string &key) {
+            auto it = _params.find(key);
+            if (it == _params.end()) {
+                return "";
+            }
+            return it->second;
+        }
+        //获取正文长度
+        size_t ContentLength() {
+            bool ret = HasHeader("Content-Length");
+            if (ret == false) {
+                return 0;
+            }
+            std::string clen = GetHeader("Content-Length");
+            return std::stol(clen);
+        }
+        //判断是否是短连接
+        bool Close() {
+            //没有Connection字段，或者有Connection但是值是close，则都是短链接
+            if (HasHeader("Connection") == true && GetHeader("Connection") == "keep-alive") {
+                return true;
+            }
+            return false;
         }
 };

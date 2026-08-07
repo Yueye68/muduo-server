@@ -1,5 +1,5 @@
 main:main.cc
-	g++ -std=c++17 $^ -o $@ 
+	g++ -g -std=c++17 $^ -o $@ -lpthread 
 
 .PHONY:clean
 clean:
