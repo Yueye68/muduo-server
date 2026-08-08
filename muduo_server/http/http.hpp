@@ -604,5 +604,14 @@ class HttpContext {
         int RespStatu();
         HttpRecvStatu RecvStatu();
         HttpRequset &Request();
-        void RecvHttpRequest();    //接收并解析HTTP请求
+        //接收并解析HTTP请求
+        void RecvHttpRequest() {
+            //不同状态，做不同的事情，但这里不要break，因为处理完请求行后，应该立即处理头部，而不是退出等新数据
+            switch (_recv_statu) {
+                case RECV_HTTP_LINE: RecvHttpLine();
+                case RECV_HTTP_HEAD: RecvHttpHead();
+                case RECV_HTTP_BODY: RecvHttpBody();
+            }
+            return;
+        }
 };
