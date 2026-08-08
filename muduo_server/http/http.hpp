@@ -450,19 +450,82 @@ typedef enum {
     RECV_HTTP_OVER
 }HttpRecvStatu;
 
+#define MAX_LINE 8192
 class HttpContext {
     public:
         int _resp_statu;            //响应状态码
         HttpRecvStatu _recv_statu;  //当前接受以及解析的阶段状态
         HttpRequest _resquest;     //已经解析得到的请求信息
     privete:
-        bool ParseHttpLine();
-        bool RecvHttpLine();
+        bool ParseHttpLine(const std::string &line) {
+            std::smatch matches;
+            std::regex e("(GET|POST|HEAD|DELETE) ([^?]*)(?:\\?(.*))? (HTTP/1\\.[01])(?:\\n|\\r\\n)?");
+            bool ret = std::regex_match(line, matches, e);
+            if (ret == false) {
+                _recv_statu = RECV_HTTP_ERROR;
+                _resp_statu = 400; //BAD REQUEST
+                return false;
+            }
+            //0-> GET /bitejiuyeke/login?user=xiaoming&pass=123123 HTTP/1.1
+            //1-> GET
+            //2-> /bitejiuyeke/login
+            //3-> user=xiaoming&pass=123123
+            //4-> HTTP/1.1
+            //请求方法的获取
+            _request._method = matches[1].str();
+            //资源路径的获取，需要进行URL解码操作，但是不需要+转空格
+            _request._path = Util::UrlDecode(matches[2].str(), false);
+            //协议版本的获取
+            _request._version = matches[4].str();
+            if (matches[3].matched) {
+                std::string query_arry = matches[3].str();
+                if (!query_arry.empty()) {
+                    //查询字符串的获取与处理
+                    std::vector<std::string> query_string_arry;
+                    //查询字符串的格式， key=val&key=val...，先以 & 符号进行分割，得到各个子串
+                    Split(query_arry, "&", &query_string_arry);
+                    for (auto &str : query_string_arry) {
+                        //针对各个子串，以 = 符号进行分割，得到key 和val，得到之后也需要进行URL解码
+                        size_t pos = str.find("=");
+                        if (pos == std::string::npos) {
+                            _recv_statu = RECV_HTTP_ERROR;
+                            _resp_statu = 400;
+                            return false;
+                        }
+                        std::string key = Util::UrlDecode(str.substr(0, pos), true);
+                        std::string val = Util::UrlDecode(str.substr(pos + 1), true);
+                        _request.SetParam(key, val);
+                    }
+                }
+            }
+            return true;
+        }
+        bool RecvHttpLine(Buffer *buf) {
+            //1.获取一行数据
+            std::string line = buf->GetLine();
+            //2,需要考虑的一些要素：缓冲区中的数据不足一行，获取的一行数据超大
+            if (line.size() == 0) {  //没有找到换行符
+                //缓冲区中的数据不足一行，则需要判断缓冲区的可读数据长度，如果很长了都不足一行，这是有问题的
+                if (buf->ReadAbleSize() > MAX_LINE) {
+                    _recv_statu = RECV_HTTP_ERROR;
+                    _resp_statu = 414;
+                    return false;
+                }
+                //缓冲区中数据不足一行，但是也不多，就等等新数据的到来
+                return true;
+            }
+            if (line.size() > MAX_LINE) {
+                _recv_statu = RECV_HTTP_ERROR;
+                _resp_statu = 414;
+                return false;
+            }
+            return ParseHttpLine(line);
+        }
         bool RecvHttpHead();
         bool ParseHttpHead();
         bool RecvHttpBody();
     public:
-        HttpContext();
+        HttpContext():_resp_statu(200), _recv_statu(RECV_HTTP_LINE) {}
         int RespStatu();
         HttpRecvStatu RecvStatu();
         HttpRequset &Request();
