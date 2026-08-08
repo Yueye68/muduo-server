@@ -455,8 +455,8 @@ class HttpContext {
     public:
         int _resp_statu;            //响应状态码
         HttpRecvStatu _recv_statu;  //当前接受以及解析的阶段状态
-        HttpRequest _resquest;     //已经解析得到的请求信息
-    privete:
+        HttpRequest _request;     //已经解析得到的请求信息
+    private:
         bool ParseHttpLine(const std::string &line) {
             std::smatch matches;
             std::regex e("(GET|POST|HEAD|DELETE) ([^?]*)(?:\\?(.*))? (HTTP/1\\.[01])(?:\\n|\\r\\n)?");
@@ -483,7 +483,7 @@ class HttpContext {
                     //查询字符串的获取与处理
                     std::vector<std::string> query_string_arry;
                     //查询字符串的格式， key=val&key=val...，先以 & 符号进行分割，得到各个子串
-                    Split(query_arry, "&", &query_string_arry);
+                    Util::Split(query_arry, "&", &query_string_arry);
                     for (auto &str : query_string_arry) {
                         //针对各个子串，以 = 符号进行分割，得到key 和val，得到之后也需要进行URL解码
                         size_t pos = str.find("=");
@@ -520,7 +520,7 @@ class HttpContext {
                 _resp_statu = 414;
                 return false;
             }
-            bool ret = PraseHttpLine(line);
+            bool ret = ParseHttpLine(line);
             if (ret == false) {
                 return false;
             }
@@ -528,7 +528,7 @@ class HttpContext {
             _recv_statu = RECV_HTTP_HEAD;
             return true;
         }
-        bool RecvHttpHead() {
+        bool RecvHttpHead(Buffer *buf) {
             if (_recv_statu != RECV_HTTP_HEAD) return false;
             //一行一行取出数据，直到遇到空行为止， 头部的格式 key: val\r\nkey: val\r\b....
             while (1) {
@@ -552,7 +552,7 @@ class HttpContext {
                 if (line == "\n" || line == "\r\n") {
                     break;
                 }
-                bool ret = PraseHttpHead(line);
+                bool ret = ParseHttpHead(line);
                 if (ret == false) {
                     return false;
                 }
@@ -574,7 +574,7 @@ class HttpContext {
             _request.SetHeader(key, val);
             return true;
         }
-        bool RecvHttpBody() {
+        bool RecvHttpBody(Buffer *buf) {
             if (_recv_statu != RECV_HTTP_BODY) return false;
             //1.获取长度
             size_t content_length = _request.ContentLength();
@@ -603,14 +603,14 @@ class HttpContext {
         HttpContext():_resp_statu(200), _recv_statu(RECV_HTTP_LINE) {}
         int RespStatu();
         HttpRecvStatu RecvStatu();
-        HttpRequset &Request();
+        HttpRequest &Request();
         //接收并解析HTTP请求
-        void RecvHttpRequest() {
+        void RecvHttpRequest(Buffer *buf) {
             //不同状态，做不同的事情，但这里不要break，因为处理完请求行后，应该立即处理头部，而不是退出等新数据
             switch (_recv_statu) {
-                case RECV_HTTP_LINE: RecvHttpLine();
-                case RECV_HTTP_HEAD: RecvHttpHead();
-                case RECV_HTTP_BODY: RecvHttpBody();
+                case RECV_HTTP_LINE: RecvHttpLine(buf);
+                case RECV_HTTP_HEAD: RecvHttpHead(buf);
+                case RECV_HTTP_BODY: RecvHttpBody(buf);
             }
             return;
         }
