@@ -441,3 +441,30 @@ class HttpResponse {
             return false;
         }
 };
+
+typedef enum {
+    RECV_HTTP_ERROR,
+    RECV_HTTP_LINE,
+    RECV_HTTP_HEAD,
+    RECV_HTTP_BODY,
+    RECV_HTTP_OVER
+}HttpRecvStatu;
+
+class HttpContext {
+    public:
+        int _resp_statu;            //响应状态码
+        HttpRecvStatu _recv_statu;  //当前接受以及解析的阶段状态
+        HttpRequest _resquest;     //已经解析得到的请求信息
+    privete:
+        bool ParseHttpLine();
+        bool RecvHttpLine();
+        bool RecvHttpHead();
+        bool ParseHttpHead();
+        bool RecvHttpBody();
+    public:
+        HttpContext();
+        int RespStatu();
+        HttpRecvStatu RecvStatu();
+        HttpRequset &Request();
+        void RecvHttpRequest();    //接收并解析HTTP请求
+};
