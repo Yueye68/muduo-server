@@ -596,7 +596,6 @@ class HttpContext {
             //  3.2 缓冲区中数据，无法满足当前正文的需要，数据不足，取出数据，然后等待新数据到来
             _request._body.append(buf->ReadPosition(), buf->ReadAbleSize());
             buf->MoveReadOffset(buf->ReadAbleSize());
-            _recv_statu = RECV_HTTP_OVER;
             return true;
         }
     public:
