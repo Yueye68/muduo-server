@@ -678,6 +678,11 @@ class HttpServer {
             //3. 发送数据
             conn.Send(rsp_str.str().c_str(), rsp_str.str().size());
         }
+        //静态资源的请求处理
+        bool IsFileHandler(const HttpRequest &req) {
+            // 1. 必须设置了静态资源根目录
+            // 2. 请求方法，必须时GET / HEAD请求方法
+        }   
         bool FileHandler(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers);    //静态资源的请求处理
         //功能性请求的分类处理
         void Dispatcher(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers) {
