@@ -600,6 +600,11 @@ class HttpContext {
         }
     public:
         HttpContext():_resp_statu(200), _recv_statu(RECV_HTTP_LINE) {}
+        void ReSet() {
+            _resp_statu = 200;
+            _recv_statu = RECV_HTTP_LINE;
+            _request.ReSet(); 
+        }
         int RespStatu() { return _resp_statu; }
         HttpRecvStatu RecvStatu() { return _recv_statu; }
         HttpRequest &Request() { return _request; }
@@ -613,4 +618,84 @@ class HttpContext {
             }
             return;
         }
+};
+
+class HttpServer {
+    private:
+        using Handler = std::function<void(const HttpRequest &, HttpResponse *)>;
+        //请求方法路由表
+        std::unordered_map<std::string, Handler> _get_route;
+        std::unordered_map<std::string, Handler> _post_route;
+        std::unordered_map<std::string, Handler> _put_route;
+        std::unordered_map<std::string, Handler> _delete_route;
+        std::string _basedir;  //静态资源目录
+        TcpServer _server;
+    private:
+        void WriteResponse(const PtrConnection &conn, const HttpRequest &rep, HttpResponse *rsp);  //将HttpResponse中的要素按照http协议格式进行组织，发送
+        bool FileHandler(const HttpRequest &rep, HttpResponse *rsp);    //静态资源的请求处理
+        //功能性请求的分类处理
+        void Dispatcher(const HttpRequest &rep, HttpResponse *rsp) {
+            if (rep._method == "GET") {
+                route_dispatcher(req, rsp, _get_route);
+            }
+        } 
+        void Route(const HttpRequest &rep, HttpResponse *rsp) {
+            //1. 对请求进行分辨，是一个静态资源请求，还是一个功能性请求
+            //GET， HEAD 都默认先认为是静态资源请求
+            bool ret == FileHeadler(rep, rsp);
+            if (ret == true) {
+                //请求处理完毕了
+                return;
+            }
+            Dispatcher(rep, rsp);
+        }  
+        //设置上下文        
+        void OnConnected(const PtrConnection &conn) {
+            conn->SetContext(HttpContext());
+            DBU_LOG("NEW CONNECTION %p", conn.get());
+        }    
+        //缓冲区数据解析+处理
+        void OnMessage(const PtrConnection &conn, Buffer *buffer) {
+            while (buffer->ReadAbleSize() > 0) {
+                //1. 获取上下文
+                HttpContext *context = conn->GetContext()->get<HttpContext>();
+                //2. 通过上下文对缓冲区数据进行解析，得到HttpRequest对象
+                context->RecvHttpRequest(buffer);
+                HttpResponse rsp;
+                if (context->RespStatu() >= 400) {
+                    //进行错误响应，关闭连接
+                    ErrorHandler(context->Request(), rsp);//填充一个错误显示页面
+                    WriteResponse(conn, context->Request(), rsp);//组织响应发送给客户端
+                    conn->ShutDown();//关闭连接
+                    return;  
+                }
+                if (context->RecvStatu() != RECV_HTTP_OVER) {
+                    //当前请求还没有接收完整，则退出，等待新数据到来再重新继续处理
+                    return;
+                }
+                //完整请求再拿Request
+                HttpRequest &rep = context->Request();
+                //3. 请求路由 + 业务处理
+                Route(rep, &rsp);
+                //4. 对HttpResponse进行组织发送
+                WriteResponse(conn, rep, rsp);
+                //5. 重置上下文
+                context.ReSet();
+                //6. 根据长连接判断是否关闭连接或据徐处理
+                // 如果客户端要求关闭 → 最终就要关闭；
+                // 如果客户端想要 keep‑alive，但是业务 / 服务器策略强制关闭 → 最终还是关闭；
+                // 只有客户端要 keep‑alive，并且服务端也同意，才维持 socket 不关闭。
+                if (rsp.Close() == true) conn->ShutDown();
+            }
+        }  
+    public:
+        HttpServer();
+        void SetBasedir(const std::string &path);
+        void Get(const std::string &pattern, Handler &handler);
+        void Post(const std::string &pattern, Handler &handler);
+        void Put(const std::string &pattern, Handler &handler);
+        void Delete(const std::string &pattern, Handler &handler);
+        void SetThreadCount(int count);
+        void EnableInactiveRelease(int timeout);
+        void Listen();
 };
