@@ -623,31 +623,98 @@ class HttpContext {
 class HttpServer {
     private:
         using Handler = std::function<void(const HttpRequest &, HttpResponse *)>;
+        using Handlers = std::unordered_map<std::regex, Handler>;
         //请求方法路由表
-        std::unordered_map<std::string, Handler> _get_route;
-        std::unordered_map<std::string, Handler> _post_route;
-        std::unordered_map<std::string, Handler> _put_route;
-        std::unordered_map<std::string, Handler> _delete_route;
+        Handlers _get_route;
+        Handlers _post_route;
+        Handlers _put_route;
+        Handlers _delete_route;
         std::string _basedir;  //静态资源目录
         TcpServer _server;
     private:
-        void WriteResponse(const PtrConnection &conn, const HttpRequest &rep, HttpResponse *rsp);  //将HttpResponse中的要素按照http协议格式进行组织，发送
-        bool FileHandler(const HttpRequest &rep, HttpResponse *rsp);    //静态资源的请求处理
+        void ErrorHandler(const HttpRequest &req, HttpResponse *rsp) {
+            //1. 组织一个错误展示页面
+            std::string body;
+            body += "<html>";
+            body += "<head>";
+            body += "<meta http-equiv='Conten-Type' content='text/html;charset=utf-8'>";
+            body += "</head>";
+            body += "<body>";
+            body += "<h1>";
+            body += std::to_string(rsp->_statu);
+            body += " ";
+            body += Util::StatuDesc(rsp->_statu);
+            body += "</h1>";
+            boby += "</body>";
+            body += "</html>";
+            //2. 将页面数据，当前响应正文，放入rsp中
+            rsp->SetContent(body, "text/html");
+        }
+        //将HttpResponse中的要素按照http协议格式进行组织，发送
+        void WriteResponse(const PtrConnection &conn, const HttpRequest &req, const HttpResponse &rsp) {
+            //1. 先完善头部字段
+            if (req.Close() == true) {
+                rsp.SetHeader("Connection", "close");
+            }else {
+                rsp.SetHeader("Conneciotn", "keep-alive");
+            }
+            if (rsp._body.empty() == false && rsp.HasHeader("Content-Length") == false) {
+                rsp.SetHeader("Content-Length", std::to_string(rsp._body.size()));
+            }
+            if (rsp._body.empty() == false && rsp.HasHeader("Content-Type") == false) {  //有正文但是没有内容类型给二进制文件
+                rsp.SetHeader("Content-Type", "application/octet-stream");
+            }
+            if (rsp._redirect_flag == true) {
+                rsp.SetHeader("Location", rsp._redirect_url);
+            }
+            //2. 将rsp中的要素，按照http协议格式进行组织
+            std::stringstream rsp_str;
+            rsp_str << req._version << " " << std::to_string(rsp._statu) << " " << Util::StatuDesc(rsp._statu) << "\r\n";
+            for (auto &head : rsp._headers) {
+                rsp_str << head.first << ": " << head.second << "\r\n";
+            }
+            rsp_str << "\r\n";
+            rsp_str << rsp._body;
+            //3. 发送数据
+            conn.Send(rsp_str.str().c_str(), rsp_str.str().size());
+        }
+        bool FileHandler(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers);    //静态资源的请求处理
         //功能性请求的分类处理
-        void Dispatcher(const HttpRequest &rep, HttpResponse *rsp) {
-            if (rep._method == "GET") {
-                route_dispatcher(req, rsp, _get_route);
+        void Dispatcher(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers) {
+            //在对应请求方法的路由表中，查找是否含有对应资源请求的处理函数，有则调用，没有则发挥404；
+            //思想：路由表存储的时键值对 -- 正则表达式 & 处理函数
+            //使用正则表达式，对请求的资源路径进行正则匹配，匹配成功就使用对应函数进行处理
+            //  /number/(\d+)         /numbers/12345
+            for (auto &handler : handlers) {
+                std::regex &re = handler.first;    //Handlers.first不存std::string，不然每次都要编译regex，节省编译时间
+                Handler &functor = handler.second;
+                bool ret = std::regex_match(req._path, req._matches, re);
+                if (ret == false) {
+                    continue;
+                }
+                return functor(req, rsp);  //传入请求信息，和空的rsp，执行处理函数    
             }
+            rsp->_statu = 404;
         } 
-        void Route(const HttpRequest &rep, HttpResponse *rsp) {
+        void Route(const HttpRequest &req, HttpResponse *rsp) {
             //1. 对请求进行分辨，是一个静态资源请求，还是一个功能性请求
-            //GET， HEAD 都默认先认为是静态资源请求
-            bool ret == FileHeadler(rep, rsp);
-            if (ret == true) {
-                //请求处理完毕了
-                return;
+            //   静态资源请求，则进行静态的处理
+            //   功能性请求，则需要通过几个请求路由表来确定是否有处理函数
+            //   既不是静态资源请求，也没有设置对应的功能性请求处理函数，就返回404
+            if (IsFileHandler(req) == true) {
+                //是一个静态资源请求，则进行静态资源请求的处理
+                return FileHandler(req, rsp);
             }
-            Dispatcher(rep, rsp);
+            if (req._method == "GET" || req._method == "HEAD") {
+                return Dispatcher(req, rsp, _get_route);
+            }else if (req._method == "POST") {
+                return Dispatcher(req, rsp, _post_route);
+            }else if (req._method == "PUT") {
+                return Dispatcher(req, rsp, _put_route);
+            }else if (req._method == "DELETE") {
+                return Dispatcher(req, rsp, _delete_route);
+            }
+            rsp->_statu = 405;// Method Not Allowed
         }  
         //设置上下文        
         void OnConnected(const PtrConnection &conn) {
@@ -661,7 +728,7 @@ class HttpServer {
                 HttpContext *context = conn->GetContext()->get<HttpContext>();
                 //2. 通过上下文对缓冲区数据进行解析，得到HttpRequest对象
                 context->RecvHttpRequest(buffer);
-                HttpResponse rsp;
+                HttpResponse rsp(context->RespStatu());
                 if (context->RespStatu() >= 400) {
                     //进行错误响应，关闭连接
                     ErrorHandler(context->Request(), rsp);//填充一个错误显示页面
@@ -674,13 +741,13 @@ class HttpServer {
                     return;
                 }
                 //完整请求再拿Request
-                HttpRequest &rep = context->Request();
+                HttpRequest &req = context->Request();
                 //3. 请求路由 + 业务处理
-                Route(rep, &rsp);
+                Route(req, &rsp);
                 //4. 对HttpResponse进行组织发送
-                WriteResponse(conn, rep, rsp);
+                WriteResponse(conn, req, rsp);
                 //5. 重置上下文
-                context.ReSet();
+                context->ReSet();
                 //6. 根据长连接判断是否关闭连接或据徐处理
                 // 如果客户端要求关闭 → 最终就要关闭；
                 // 如果客户端想要 keep‑alive，但是业务 / 服务器策略强制关闭 → 最终还是关闭；
