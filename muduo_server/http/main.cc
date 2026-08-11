@@ -1,6 +1,9 @@
 #include "http.hpp"
+#include <sstream>
 
 #define WWWROOT "./wwwroot/"
+
+//打印完整请求报文工具函数
 std::string RequestStr(const HttpRequest &req) {
 	std::stringstream ss;
 	ss << req._method << " " << req._path << " " << req._version << "\r\n";
@@ -14,27 +17,40 @@ std::string RequestStr(const HttpRequest &req) {
 	ss << req._body;
 	return ss.str();
 }
+
+// /hello GET路由
 void Hello(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
+
+// /login POST登录路由
 void Login(const HttpRequest &req, HttpResponse *rsp) {
-	rsp->SetContent(RequestStr(req), "text/plain");
+    rsp->SetContent(RequestStr(req), "text/plain");
 }
+
+// PUT示例路由
 void PutFile(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
+
+// DELETE示例路由
 void DelFile(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
+
 int main() {
 	HttpServer server(8080);
 	server.SetThreadCount(3);
-	//设置静态资源根目录，告诉服务器有静态资源请求到来，需要到哪里去找资源文件
+	//静态资源目录
 	server.SetBasedir(WWWROOT);
+
+	//注册各个路由
 	server.Get("/hello", Hello);
 	server.Post("/login", Login);
 	server.Put("/1234", PutFile);
 	server.Delete("/1234.txt", DelFile);
+
 	server.Listen();
 	return 0;
 }
+
