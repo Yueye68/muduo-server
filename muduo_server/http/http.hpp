@@ -1,5 +1,7 @@
 #include "../server.hpp"
 
+#define DEFALT_TIMEOUT 30
+
 class Util {
     public:
         //字符串分割函数，将src字符串按照sep字符串进行分割，得到各个子串放到arry中，最终返回子串的数量
@@ -283,7 +285,7 @@ class Util {
             }
             return S_ISDIR(st.st_mode);
         }
-        //判断一个文件是否是一个普通文件
+        //判断一个文件是否是一个普通文件，以及文件是否存在
         static bool IsRegularFile(const std::string &filename) { 
             struct stat st;
             int ret = stat(filename.c_str(), &st);
@@ -459,7 +461,8 @@ class HttpContext {
     private:
         bool ParseHttpLine(const std::string &line) {
             std::smatch matches;
-            std::regex e("(GET|POST|HEAD|DELETE) ([^?]*)(?:\\?(.*))? (HTTP/1\\.[01])(?:\\n|\\r\\n)?");
+            //忽略大小写进行匹配
+            std::regex e("(GET|POST|HEAD|DELETE) ([^?]*)(?:\\?(.*))? (HTTP/1\\.[01])(?:\\n|\\r\\n)?", std::regex::icase);
             bool ret = std::regex_match(line, matches, e);
             if (ret == false) {
                 _recv_statu = RECV_HTTP_ERROR;
@@ -473,6 +476,8 @@ class HttpContext {
             //4-> HTTP/1.1
             //请求方法的获取
             _request._method = matches[1].str();
+            //将小写转化为大写
+            std::transfrom(_request._method.begin(), _request._method.end(), _request._method.begin(), ::toupper);
             //资源路径的获取，需要进行URL解码操作，但是不需要+转空格
             _request._path = Util::UrlDecode(matches[2].str(), false);
             //协议版本的获取
@@ -679,11 +684,41 @@ class HttpServer {
             conn.Send(rsp_str.str().c_str(), rsp_str.str().size());
         }
         //静态资源的请求处理
-        bool IsFileHandler(const HttpRequest &req) {
+        bool IsFileHandler(HttpRequest &req) {
             // 1. 必须设置了静态资源根目录
+            if (_basedir.empty()) {
+                return false;
+            }
             // 2. 请求方法，必须时GET / HEAD请求方法
+            if (req._method != "GET" || req._method != "HEAD") {
+                return false;
+            }
+            // 3. 请求的资源路径必须是一个合法路径
+            if (Util::ValidPath(req._path) == false) {
+                return false;
+            }
+            // 4. 请求的资源必须存在，且是一个普通文件
+            //    有一种请求比较特殊  纯粹的目录：/，/image/, 这种情况给后边默认追加一个 index.html
+            std::string req_path = _basedir + req._path;
+            if (req_path.back() == "/") {
+                req_path += "index.html";
+            }
+            if (Util::IsRegularFile(req_path) == false) {
+                return false;
+            }
+            req._path = req_path;
+            return true;
         }   
-        bool FileHandler(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers);    //静态资源的请求处理
+        //静态资源的请求处理 --- 将静态资源文件的数据读取出来，放到rsp的_body中，并设置mime
+        bool FileHandler(const HttpRequest &req, HttpResponse *rsp) {
+            bool ret = Util::ReadFile(req._path, rsp->_body);
+            if (ret == false) {
+                return false;
+            }
+            std::string mime = Util::ExtMime(req._path);
+            rsp->SetHeader("Content-Type", mime);
+            return true;
+        }    
         //功能性请求的分类处理
         void Dispatcher(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers) {
             //在对应请求方法的路由表中，查找是否含有对应资源请求的处理函数，有则调用，没有则发挥404；
@@ -701,7 +736,7 @@ class HttpServer {
             }
             rsp->_statu = 404;
         } 
-        void Route(const HttpRequest &req, HttpResponse *rsp) {
+        void Route(HttpRequest &req, HttpResponse *rsp) {
             //1. 对请求进行分辨，是一个静态资源请求，还是一个功能性请求
             //   静态资源请求，则进行静态的处理
             //   功能性请求，则需要通过几个请求路由表来确定是否有处理函数
@@ -761,13 +796,30 @@ class HttpServer {
             }
         }  
     public:
-        HttpServer();
-        void SetBasedir(const std::string &path);
-        void Get(const std::string &pattern, Handler &handler);
-        void Post(const std::string &pattern, Handler &handler);
-        void Put(const std::string &pattern, Handler &handler);
-        void Delete(const std::string &pattern, Handler &handler);
-        void SetThreadCount(int count);
-        void EnableInactiveRelease(int timeout);
-        void Listen();
+        HttpServer(int port, int timeout = DEFALT_TIMEOUT):_server(port) {
+            _server.EnableInactiveRelease(timeout);
+            _server.SetConnectedCallback(std::bind(HttpServer::OnConnected(this, std::placeholders::_1)));
+            _server.SetMessageCallback(std::bind(HttpServer::OnMessage(this, std::placeholders::_1, std::placeholders::_2)));
+        }
+        void SetBasedir(const std::string &path) { 
+            _basedir = path; 
+        }
+        void Get(const std::regex &pattern, Handler &handler) { 
+            _get_route.insert(std::make_pair(std::regex(pattern), handler)); 
+        }
+        void Post(const std::regex &pattern, Handler &handler) { 
+            _post_route.insert(std::make_pair(std::regex(pattern), handler)); 
+        }
+        void Put(const std::regex &pattern, Handler &handler) { 
+            _put_route.insert(std::make_pair(std::regex(pattern), handler)); 
+        }
+        void Delete(const std::regex &pattern, Handler &handler) {
+             _delete_route.insert(std::make_pair(std::regex(pattern), handler)); 
+            }
+        void SetThreadCount(int count) { 
+            _server.SetThreadCount(count); 
+        }
+        void Listen() { 
+            _server.Start(); 
+        }
 };
