@@ -1,3 +1,6 @@
+#include <regex>
+#include <fstream>
+#include <sys/stat.h>
 #include "../server.hpp"
 
 #define DEFALT_TIMEOUT 30
@@ -339,7 +342,7 @@ class HttpRequest {
             _headers.insert(std::make_pair(key, val));
         }
         //判断是否存在指定头部字段
-        bool HasHeader(const std::string &key) {
+        bool HasHeader(const std::string &key) const {
             auto it = _headers.find(key);
             if (it == _headers.end()) {
                 return false;
@@ -347,7 +350,7 @@ class HttpRequest {
             return true;
         }
         //获取指定头部字段的值
-        std::string GetHeader(const std::string &key) {
+        const std::string GetHeader(const std::string &key) const {
             auto it = _headers.end();
             if (it == _headers.end()) {
                 return "";
@@ -359,7 +362,7 @@ class HttpRequest {
             _params.insert(std::make_pair(key, val));
         }
         //判断是否有某个指定的查询字符串
-        bool HasParam(const std::string &key) {
+        bool HasParam(const std::string &key) const {
             auto it = _params.find(key);
             if (it == _params.end()) {
                 return false;
@@ -367,7 +370,7 @@ class HttpRequest {
             return true;
         }
         //获取指定的查询字符串
-        std::string GetParam(const std::string &key) {
+        const std::string GetParam(const std::string &key) const {
             auto it = _params.find(key);
             if (it == _params.end()) {
                 return "";
@@ -375,7 +378,7 @@ class HttpRequest {
             return it->second;
         }
         //获取正文长度
-        size_t ContentLength() {
+        const size_t ContentLength() const {
             bool ret = HasHeader("Content-Length");
             if (ret == false) {
                 return 0;
@@ -384,7 +387,7 @@ class HttpRequest {
             return std::stol(clen);
         }
         //判断是否是短连接
-        bool Close() {
+        bool Close() const {
             //没有Connection字段，或者有Connection但是值是close，则都是短链接
             if (HasHeader("Connection") == true && GetHeader("Connection") == "keep-alive") {
                 return true;
@@ -413,14 +416,14 @@ class HttpResponse {
         void SetHeader(const std::string &key, const std::string &val) {
             _headers.insert(std::make_pair(key, val));
         }
-        bool HasHeader(const std::string &key) {
+        bool HasHeader(const std::string &key) const {
             auto it = _headers.find(key);
             if (it == _headers.end()) {
                 return false;
             }
             return true;
         }
-        std::string GetHeader(const std::string &key) {
+        const std::string GetHeader(const std::string &key) const {
             auto it = _headers.find(key);
             if (it == _headers.end()) {
                 return "";
@@ -436,7 +439,7 @@ class HttpResponse {
             _redirect_flag = true;
             _redirect_url = url;
         }
-        bool Close() {
+        bool Close() const{
             if (HasHeader("Connection") == true && GetHeader("Connection") == "keep-alive") {
                 return true;
             }
@@ -477,7 +480,7 @@ class HttpContext {
             //请求方法的获取
             _request._method = matches[1].str();
             //将小写转化为大写
-            std::transfrom(_request._method.begin(), _request._method.end(), _request._method.begin(), ::toupper);
+            std::transform(_request._method.begin(), _request._method.end(), _request._method.begin(), ::toupper);
             //资源路径的获取，需要进行URL解码操作，但是不需要+转空格
             _request._path = Util::UrlDecode(matches[2].str(), false);
             //协议版本的获取
@@ -628,7 +631,7 @@ class HttpContext {
 class HttpServer {
     private:
         using Handler = std::function<void(const HttpRequest &, HttpResponse *)>;
-        using Handlers = std::unordered_map<std::regex, Handler>;
+        using Handlers = std::vector<std::pair<std::regex, Handler>>;
         //请求方法路由表
         Handlers _get_route;
         Handlers _post_route;
@@ -650,13 +653,13 @@ class HttpServer {
             body += " ";
             body += Util::StatuDesc(rsp->_statu);
             body += "</h1>";
-            boby += "</body>";
+            body += "</body>";
             body += "</html>";
             //2. 将页面数据，当前响应正文，放入rsp中
             rsp->SetContent(body, "text/html");
         }
         //将HttpResponse中的要素按照http协议格式进行组织，发送
-        void WriteResponse(const PtrConnection &conn, const HttpRequest &req, const HttpResponse &rsp) {
+        void WriteResponse(const PtrConnection &conn, const HttpRequest &req, HttpResponse &rsp) {
             //1. 先完善头部字段
             if (req.Close() == true) {
                 rsp.SetHeader("Connection", "close");
@@ -681,10 +684,10 @@ class HttpServer {
             rsp_str << "\r\n";
             rsp_str << rsp._body;
             //3. 发送数据
-            conn.Send(rsp_str.str().c_str(), rsp_str.str().size());
+            conn->Send(rsp_str.str().c_str(), rsp_str.str().size());
         }
         //静态资源的请求处理
-        bool IsFileHandler(HttpRequest &req) {
+        bool IsFileHandler(const HttpRequest &req) {
             // 1. 必须设置了静态资源根目录
             if (_basedir.empty()) {
                 return false;
@@ -700,34 +703,37 @@ class HttpServer {
             // 4. 请求的资源必须存在，且是一个普通文件
             //    有一种请求比较特殊  纯粹的目录：/，/image/, 这种情况给后边默认追加一个 index.html
             std::string req_path = _basedir + req._path;
-            if (req_path.back() == "/") {
+            if (req_path.back() == '/') {
                 req_path += "index.html";
             }
             if (Util::IsRegularFile(req_path) == false) {
                 return false;
             }
-            req._path = req_path;
             return true;
         }   
         //静态资源的请求处理 --- 将静态资源文件的数据读取出来，放到rsp的_body中，并设置mime
-        bool FileHandler(const HttpRequest &req, HttpResponse *rsp) {
-            bool ret = Util::ReadFile(req._path, rsp->_body);
-            if (ret == false) {
-                return false;
+        void FileHandler(const HttpRequest &req, HttpResponse *rsp) {
+            std::string req_path = _basedir + req._path;
+            if (req_path.back() == '/') {
+                req_path += "index.html";
             }
-            std::string mime = Util::ExtMime(req._path);
+            bool ret = Util::ReadFile(req_path, &(rsp->_body));
+            if (ret == false) {
+                rsp->_statu = 404;
+                return;
+            }
+            std::string mime = Util::ExtMime(req_path);
             rsp->SetHeader("Content-Type", mime);
-            return true;
         }    
         //功能性请求的分类处理
-        void Dispatcher(const HttpRequest &req, HttpResponse *rsp, const Handlers &handlers) {
+        void Dispatcher(HttpRequest &req, HttpResponse *rsp, Handlers &handlers) {
             //在对应请求方法的路由表中，查找是否含有对应资源请求的处理函数，有则调用，没有则发挥404；
             //思想：路由表存储的时键值对 -- 正则表达式 & 处理函数
             //使用正则表达式，对请求的资源路径进行正则匹配，匹配成功就使用对应函数进行处理
             //  /number/(\d+)         /numbers/12345
             for (auto &handler : handlers) {
-                std::regex &re = handler.first;    //Handlers.first不存std::string，不然每次都要编译regex，节省编译时间
-                Handler &functor = handler.second;
+                const std::regex &re = handler.first;    //Handlers.first不存std::string，不然每次都要编译regex，节省编译时间
+                const Handler &functor = handler.second;
                 bool ret = std::regex_match(req._path, req._matches, re);
                 if (ret == false) {
                     continue;
@@ -759,7 +765,7 @@ class HttpServer {
         //设置上下文        
         void OnConnected(const PtrConnection &conn) {
             conn->SetContext(HttpContext());
-            DBU_LOG("NEW CONNECTION %p", conn.get());
+            DBG_LOG("NEW CONNECTION %p", conn.get());
         }    
         //缓冲区数据解析+处理
         void OnMessage(const PtrConnection &conn, Buffer *buffer) {
@@ -771,7 +777,7 @@ class HttpServer {
                 HttpResponse rsp(context->RespStatu());
                 if (context->RespStatu() >= 400) {
                     //进行错误响应，关闭连接
-                    ErrorHandler(context->Request(), rsp);//填充一个错误显示页面
+                    ErrorHandler(context->Request(), &rsp);//填充一个错误显示页面
                     WriteResponse(conn, context->Request(), rsp);//组织响应发送给客户端
                     conn->ShutDown();//关闭连接
                     return;  
@@ -798,23 +804,24 @@ class HttpServer {
     public:
         HttpServer(int port, int timeout = DEFALT_TIMEOUT):_server(port) {
             _server.EnableInactiveRelease(timeout);
-            _server.SetConnectedCallback(std::bind(HttpServer::OnConnected(this, std::placeholders::_1)));
-            _server.SetMessageCallback(std::bind(HttpServer::OnMessage(this, std::placeholders::_1, std::placeholders::_2)));
+            _server.SetConnectedCallback(std::bind(&HttpServer::OnConnected,this, std::placeholders::_1));
+            _server.SetMessageCallback(std::bind(&HttpServer::OnMessage, this, std::placeholders::_1, std::placeholders::_2));
         }
         void SetBasedir(const std::string &path) { 
+            assert(Util::IsDirectory(path); == true);
             _basedir = path; 
         }
         void Get(const std::regex &pattern, Handler &handler) { 
-            _get_route.insert(std::make_pair(std::regex(pattern), handler)); 
+            _get_route.push_back(std::make_pair(std::regex(pattern), handler)); 
         }
         void Post(const std::regex &pattern, Handler &handler) { 
-            _post_route.insert(std::make_pair(std::regex(pattern), handler)); 
+            _post_route.push_back(std::make_pair(std::regex(pattern), handler)); 
         }
         void Put(const std::regex &pattern, Handler &handler) { 
-            _put_route.insert(std::make_pair(std::regex(pattern), handler)); 
+            _put_route.push_back(std::make_pair(std::regex(pattern), handler)); 
         }
         void Delete(const std::regex &pattern, Handler &handler) {
-             _delete_route.insert(std::make_pair(std::regex(pattern), handler)); 
+             _delete_route.push_back(std::make_pair(std::regex(pattern), handler)); 
             }
         void SetThreadCount(int count) { 
             _server.SetThreadCount(count); 

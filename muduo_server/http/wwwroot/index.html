@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>C++ WebServer | 高性能Reactor服务器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            min-height: 100vh;
+            background: #050816;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: #e6edf3;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        /* 动态渐变背景光晕 */
+        .bg-glow {
+            position: fixed;
+            width: 600px;
+            height: 600px;
+            background: radial-gradient(circle, rgba(20,120,255,0.25), transparent 70%);
+            filter: blur(100px);
+            animation: float 12s ease-in-out infinite alternate;
+            z-index: 0;
+        }
+        @keyframes float {
+            0% { transform: translate(-150px,-100px); }
+            100% { transform: translate(150px,100px); }
+        }
+
+        .container {
+            z-index: 1;
+            text-align: center;
+            padding: 2rem;
+            max-width: 800px;
+        }
+
+        h1 {
+            font-size: 3.2rem;
+            font-weight: 700;
+            background: linear-gradient(90deg,#4096ff,#722ed1,#13c2c2);
+            background-clip: text;
+            -webkit-background-clip: text;
+            color: transparent;
+            margin-bottom: 1rem;
+        }
+
+        .sub-title {
+            font-size: 1.2rem;
+            color: #86909c;
+            margin-bottom: 3rem;
+            line-height: 1.6;
+        }
+
+        .card-wrap {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px,1fr));
+            gap: 1.2rem;
+        }
+
+        .card {
+            border: 1px solid rgba(64,150,255,0.2);
+            border-radius: 14px;
+            padding: 1.6rem 1rem;
+            background: rgba(25,32,50,0.45);
+            backdrop-filter: blur(8px);
+            transition: all 0.3s ease;
+        }
+        .card:hover {
+            transform: translateY(-6px);
+            border-color: rgba(64,150,255,0.55);
+            box-shadow: 0 12px 32px rgba(20, 90, 220, 0.18);
+        }
+        .card h3 {
+            color:#58a6ff;
+            margin-bottom:0.6rem;
+        }
+        .card p {
+            color:#94a3b8;
+            font-size:0.92rem;
+            line-height:1.5;
+        }
+
+        .footer-tip {
+            margin-top: 4rem;
+            color:#6b7280;
+            font-size:0.88rem;
+        }
+
+        /* 登录表单样式 */
+        .login-box {
+            position: fixed;
+            right: 40px;
+            bottom: 40px;
+            z-index: 99;
+            background: rgba(22, 28, 45, 0.75);
+            border: 1px solid rgba(64,150,255,0.3);
+            border-radius: 16px;
+            padding: 24px;
+            backdrop-filter: blur(12px);
+            width: 280px;
+        }
+        .login-box h3 {
+            margin-bottom: 16px;
+            color: #58a6ff;
+        }
+        .login-box input {
+            width: 100%;
+            padding: 10px 12px;
+            margin: 8px 0;
+            border: 1px solid #304156;
+            border-radius: 8px;
+            background: #151b2b;
+            color: #fff;
+            font-size: 15px;
+        }
+        .login-box input[type="submit"] {
+            background: linear-gradient(90deg,#4096ff,#2675e8);
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+        .login-box input[type="submit"]:hover {
+            opacity: 0.9;
+            transform: scale(1.02);
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-glow"></div>
+
+    <div class="container">
+        <h1>C++ Reactor WebServer</h1>
+        <div class="sub-title">
+            基于Reactor事件驱动 · 异步多线程高性能HTTP服务器
+        </div>
+
+        <div class="card-wrap">
+            <div class="card">
+                <h3>事件驱动</h3>
+                <p>IO多路复用，非阻塞网络，高并发连接处理</p>
+            </div>
+            <div class="card">
+                <h3>HTTP解析</h3>
+                <p>状态机解析HTTP，半包/粘包处理，长连接支持</p>
+            </div>
+            <div class="card">
+                <h3>路由系统</h3>
+                <p>正则路由捕获，静态资源服务，业务回调分发</p>
+            </div>
+            <div class="card">
+                <h3>多线程并行</h3>
+                <p>任务队列，线程池，业务任务异步解耦</p>
+            </div>
+        </div>
+
+        <div class="footer-tip">
+            Server running successfully ✔
+        </div>
+    </div>
+
+    <!-- 登录表单，action=/login method=post 和你完全对应 -->
+    <div class="login-box">
+        <h3>系统登录</h3>
+        <form action="/login" method="post">
+            <input type="text" name="username" placeholder="输入用户名">
+            <input type="password" name="password" placeholder="输入密码">
+            <input type="submit" value="登录提交">
+        </form>
+    </div>
+</body>
+</html>
