@@ -808,19 +808,19 @@ class HttpServer {
             _server.SetMessageCallback(std::bind(&HttpServer::OnMessage, this, std::placeholders::_1, std::placeholders::_2));
         }
         void SetBasedir(const std::string &path) { 
-            assert(Util::IsDirectory(path); == true);
+            assert(Util::IsDirectory(path) == true);
             _basedir = path; 
         }
-        void Get(const std::regex &pattern, Handler &handler) { 
+        void Get(const std::string &pattern, const Handler &handler) { 
             _get_route.push_back(std::make_pair(std::regex(pattern), handler)); 
         }
-        void Post(const std::regex &pattern, Handler &handler) { 
+        void Post(const std::string &pattern, const Handler &handler) { 
             _post_route.push_back(std::make_pair(std::regex(pattern), handler)); 
         }
-        void Put(const std::regex &pattern, Handler &handler) { 
+        void Put(const std::string &pattern, const Handler &handler) { 
             _put_route.push_back(std::make_pair(std::regex(pattern), handler)); 
         }
-        void Delete(const std::regex &pattern, Handler &handler) {
+        void Delete(const std::string &pattern, const Handler &handler) {
              _delete_route.push_back(std::make_pair(std::regex(pattern), handler)); 
             }
         void SetThreadCount(int count) { 
