@@ -351,7 +351,7 @@ class HttpRequest {
         }
         //获取指定头部字段的值
         const std::string GetHeader(const std::string &key) const {
-            auto it = _headers.end();
+            auto it = _headers.find(key);
             if (it == _headers.end()) {
                 return "";
             }
@@ -390,9 +390,9 @@ class HttpRequest {
         bool Close() const {
             //没有Connection字段，或者有Connection但是值是close，则都是短链接
             if (HasHeader("Connection") == true && GetHeader("Connection") == "keep-alive") {
-                return true;
+                return false;
             }
-            return false;
+            return true;
         }
 };
 
@@ -441,9 +441,9 @@ class HttpResponse {
         }
         bool Close() const{
             if (HasHeader("Connection") == true && GetHeader("Connection") == "keep-alive") {
-                return true;
+                return false;
             }
-            return false;
+            return true;
         }
 };
 
@@ -645,7 +645,7 @@ class HttpServer {
             std::string body;
             body += "<html>";
             body += "<head>";
-            body += "<meta http-equiv='Conten-Type' content='text/html;charset=utf-8'>";
+            body += "<meta http-equiv='Content-Type' content='text/html;charset=utf-8'>";
             body += "</head>";
             body += "<body>";
             body += "<h1>";
@@ -664,7 +664,7 @@ class HttpServer {
             if (req.Close() == true) {
                 rsp.SetHeader("Connection", "close");
             }else {
-                rsp.SetHeader("Conneciotn", "keep-alive");
+                rsp.SetHeader("Connection", "keep-alive");
             }
             if (rsp._body.empty() == false && rsp.HasHeader("Content-Length") == false) {
                 rsp.SetHeader("Content-Length", std::to_string(rsp._body.size()));
@@ -693,7 +693,7 @@ class HttpServer {
                 return false;
             }
             // 2. 请求方法，必须时GET / HEAD请求方法
-            if (req._method != "GET" || req._method != "HEAD") {
+            if (req._method != "GET" && req._method != "HEAD") {
                 return false;
             }
             // 3. 请求的资源路径必须是一个合法路径
