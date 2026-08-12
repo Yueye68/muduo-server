@@ -27,12 +27,12 @@ void Hello(const HttpRequest &req, HttpResponse *rsp) {
 void Login(const HttpRequest &req, HttpResponse *rsp) {
     rsp->SetContent(RequestStr(req), "text/plain");
 }
-
+``
 // PUT示例路由
 void PutFile(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
-
+`
 // DELETE示例路由
 void DelFile(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
@@ -47,7 +47,7 @@ int main() {
 	//注册各个路由
 	server.Get("/hello", Hello);
 	server.Post("/login", Login);
-	server.Put("/1234", PutFile);
+	server.Put("/1234.txt", PutFile);
 	server.Delete("/1234.txt", DelFile);
 
 	server.Listen();
