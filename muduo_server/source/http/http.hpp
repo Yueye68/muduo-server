@@ -788,9 +788,9 @@ class HttpServer {
             while (buffer->ReadAbleSize() > 0) {
                 //1. 获取上下文，如果错误状态直接返回不进行解析了
                 HttpContext *context = conn->GetContext()->get<HttpContext>();
-                // if(context->RecvStatu() == RECV_HTTP_ERROR){
-                //     break;
-                // }
+                if(context->RecvStatu() == RECV_HTTP_ERROR){
+                    break;
+                }
                 //2. 通过上下文对缓冲区数据进行解析，得到HttpRequest对象
                 context->RecvHttpRequest(buffer);
                 HttpResponse rsp(context->RespStatu());
