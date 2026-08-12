@@ -2,7 +2,6 @@
 #include <sstream>
 
 #define WWWROOT "./wwwroot/"
-
 //打印完整请求报文工具函数
 std::string RequestStr(const HttpRequest &req) {
 	std::stringstream ss;
@@ -17,27 +16,22 @@ std::string RequestStr(const HttpRequest &req) {
 	ss << req._body;
 	return ss.str();
 }
-
 // /hello GET路由
 void Hello(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
-
 // /login POST登录路由
 void Login(const HttpRequest &req, HttpResponse *rsp) {
     rsp->SetContent(RequestStr(req), "text/plain");
 }
-``
 // PUT示例路由
 void PutFile(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
-`
 // DELETE示例路由
 void DelFile(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
 }
-
 int main() {
 	HttpServer server(8080);
 	server.SetThreadCount(3);
