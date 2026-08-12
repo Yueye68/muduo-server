@@ -620,9 +620,16 @@ class HttpContext {
         void RecvHttpRequest(Buffer *buf) {
             //不同状态，做不同的事情，但这里不要break，因为处理完请求行后，应该立即处理头部，而不是退出等新数据
             switch (_recv_statu) {
-                case RECV_HTTP_LINE: RecvHttpLine(buf);
-                case RECV_HTTP_HEAD: RecvHttpHead(buf);
-                case RECV_HTTP_BODY: RecvHttpBody(buf);
+                case RECV_HTTP_LINE: 
+                    RecvHttpLine(buf);
+                    if(_recv_statu == RECV_HTTP_ERROR) return;
+                case RECV_HTTP_HEAD: 
+                    RecvHttpHead(buf);
+                    if(_recv_statu == RECV_HTTP_ERROR) return;
+                case RECV_HTTP_BODY: 
+                    RecvHttpBody(buf);
+                    if(_recv_statu == RECV_HTTP_ERROR) return;
+                default: break;
             }
             return;
         }
