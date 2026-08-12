@@ -471,7 +471,7 @@ class HttpContext {
         bool ParseHttpLine(const std::string &line) {
             std::smatch matches;
             //忽略大小写进行匹配
-            std::regex e("(GET|POST|HEAD|DELETE) ([^?]*)(?:\\?(.*))? (HTTP/1\\.[01])(?:\\n|\\r\\n)?", std::regex::icase);
+            std::regex e("(GET|POST|HEAD|DELETE|PUT) ([^?]*)(?:\\?(.*))? (HTTP/1\\.[01])(?:\\n|\\r\\n)?", std::regex::icase);
             bool ret = std::regex_match(line, matches, e);
             if (ret == false) {
                 _recv_statu = RECV_HTTP_ERROR;
