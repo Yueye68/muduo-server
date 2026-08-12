@@ -327,12 +327,12 @@ class HttpRequest {
         std::unordered_map<std::string, std::string> _params;   //查询字符串
     public:
         HttpRequest():_version("HTTP/1.1") {}
-        HttPRequest(std::string version):_version(version) {}
+        HttpRequest(std::string version):_version(version) {}
         //重置，与Any _context上下文关联
         void ReSet() {
             _method.clear();
             _path.clear();
-            _version."HTTP/1.1";
+            _version = "HTTP/1.1";
             _body.clear();
             std::smatch match;
             _matches.swap(match);
@@ -386,7 +386,11 @@ class HttpRequest {
                 return 0;
             }
             std::string clen = GetHeader("Content-Length");
-            return std::stol(clen);
+            try {
+                return std::stoul(clen);
+            } catch (...) {
+                return 0;
+            }
         }
         //判断是否是短连接
         bool Close() const {
