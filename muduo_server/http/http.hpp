@@ -326,11 +326,13 @@ class HttpRequest {
         std::unordered_map<std::string, std::string> _headers;  //头部字段
         std::unordered_map<std::string, std::string> _params;   //查询字符串
     public:
+        HttpRequest():_version("HTTP/1.1") {}
+        HttPRequest(std::string version):_version(version) {}
         //重置，与Any _context上下文关联
         void ReSet() {
             _method.clear();
             _path.clear();
-            _version.clear();
+            _version."HTTP/1.1";
             _body.clear();
             std::smatch match;
             _matches.swap(match);
