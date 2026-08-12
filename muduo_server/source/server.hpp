@@ -815,7 +815,7 @@ using AnyEventCallback = std::function<void(const PtrConnection&)>;
 
 class Connection : public std::enable_shared_from_this<Connection> {
     private:
-        int _conn_id;                   //连接的唯一ID，比那与连接的管理和查找
+        uint64_t _conn_id;                   //连接的唯一ID，比那与连接的管理和查找
         int _sockfd;
         EventLoop *_loop;
         //uint64_t _timer_id            //定时器ID，必须是唯一的，这块为了简化操作使用conn_id作为定时器ID
@@ -1107,7 +1107,7 @@ class TcpServer {
         } 
         //从管理Connection的_conns中移除连接信息
         void RemoveConnectionInLoop(const PtrConnection &conn) {
-            int id = conn->Id();
+            uint64_t id = conn->Id();
             auto it = _conns.find(id);
             if (it != _conns.end()) {
                 _conns.erase(it);
