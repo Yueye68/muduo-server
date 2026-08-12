@@ -932,7 +932,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             }
         }     
         //这个接口并不是实际的发送接口，而是把数据放到了发送缓冲区，启动可写事件监控
-        void SendInLoop(const Buffer buf) {
+        void SendInLoop(Buffer &buf) {
             if (_statu == DISCONNECTED) return;
             _out_buffer.WriteBufferAndPush(buf);
             if (_channel.WriteAble() == false) {
@@ -1016,7 +1016,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             //因此有可能执行的时候，data指向的空间有可能被释放掉了
             Buffer buf;
             buf.WriteAndPush(data, len);
-            _loop->RunInLoop(std::bind(&Connection::SendInLoop, this, buf));
+            _loop->RunInLoop(std::bind(&Connection::SendInLoop, this, std::move(buf))); //右值引用不会构造新对象
         }
         //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
         void ShutDown() {

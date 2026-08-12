@@ -1,4 +1,4 @@
-#include "../server.hpp"
+#include "../source/server.hpp"
 
 void OnConnected(const PtrConnection &conn) {
     DBG_LOG("NEW CONNECTION:%p", conn.get());

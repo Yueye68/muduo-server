@@ -1,4 +1,4 @@
-#include "../server.hpp"
+#include "../source/server.hpp"
 
 std::unordered_map<uint64_t, PtrConnection> _conns;
 uint64_t conn_id = 0;

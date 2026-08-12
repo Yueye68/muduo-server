@@ -1,8 +1,11 @@
-all:client server
-client:tcp_cli.cc
+all:client3
+client:client1.cpp
 	g++ -std=c++17 $^ -o $@
-server:server.cc
-	g++ -g -std=c++17 $^ -o $@ -lpthread
+client:client2.cpp
+	g++ -std=c++17 $^ -o $@
+client:client3.cpp
+	g++ -std=c++17 $^ -o $@
+
 .PHONY:clean
 clean:
-	rm -f client server
+	rm -f client client3
