@@ -788,9 +788,6 @@ class HttpServer {
             while (buffer->ReadAbleSize() > 0) {
                 //1. 获取上下文，如果错误状态直接返回不进行解析了
                 HttpContext *context = conn->GetContext()->get<HttpContext>();
-                if(context->RecvStatu() == RECV_HTTP_ERROR){
-                    break;
-                }
                 //2. 通过上下文对缓冲区数据进行解析，得到HttpRequest对象
                 context->RecvHttpRequest(buffer);
                 HttpResponse rsp(context->RespStatu());
@@ -799,6 +796,8 @@ class HttpServer {
                     ErrorHandler(context->Request(), &rsp);//填充一个错误显示页面
                     DG_LOG("%s", rsp._body);
                     WriteResponse(conn, context->Request(), rsp);//组织响应发送给客户端
+                    context->ReSet();
+                    buffer->MoveReadOffset(buffer->ReadAbleSize());//出错了就把缓冲区数据清空
                     conn->ShutDown();//关闭连接
                     return;  
                 }
