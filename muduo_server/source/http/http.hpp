@@ -794,7 +794,6 @@ class HttpServer {
                 if (context->RespStatu() >= 400) {
                     //进行错误响应，关闭连接
                     ErrorHandler(context->Request(), &rsp);//填充一个错误显示页面
-                    DBG_LOG("%s", rsp._body.c_str());
                     WriteResponse(conn, context->Request(), rsp);//组织响应发送给客户端
                     context->ReSet();
                     buffer->MoveReadOffset(buffer->ReadAbleSize());//出错了就把缓冲区数据清空
