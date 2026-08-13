@@ -944,6 +944,9 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 auto self = shared_from_this();
                 _message_callback(self, &_in_buffer);
             }
+            if (_statu == DISCONNECTED) {
+                return;
+            }
             //要么就是写入数据的时候出错关闭，要么就是没有待发送数据，直接关闭
             if (_out_buffer.ReadAbleSize() > 0) {
                 if (_channel.WriteAble() == false) {

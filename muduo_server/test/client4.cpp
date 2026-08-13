@@ -18,7 +18,7 @@ int main() {
         if (pid < 0) {
             DBG_LOG("FORK ERROR");
             return -1;
-        }else {
+        }else if (pid == 0){
             Socket cli_sock;
             cli_sock.CreateClient(8080, "127.0.0.1");
             std::string req = "GET /hello HTTP/1.1\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n";
@@ -29,8 +29,8 @@ int main() {
                 DBG_LOG("[%s]", buf);
             }
             cli_sock.Close();
+            exit(0);
         }
-        exit(0);
     }
     while (1) sleep(1);
     return 0;
