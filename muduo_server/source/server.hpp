@@ -366,21 +366,19 @@ class Channel {
         //事件处理，一旦连接触发了条件，就调用这个函数，自己触发了什么事件如何处理由自己决定  
         void HandleEvent() {
             if ((_revents & EPOLLIN) || (_revents & EPOLLRDHUP) || (_revents & EPOLLPRI)) {
-                /*不管任何事件，都调用的回调函数*/
-                if (_event_callback) _event_callback();
                 if (_read_callback) _read_callback();
             }
             /*有可能会释放连接的操作事件，一次只处理一个*/
             if (_revents & EPOLLOUT) {
-                if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度               
                 if (_write_callback) _write_callback(); 
-            }else if (_revents & EPOLLERR) {
-                if (_event_callback) _event_callback();
+            }
+            if (_revents & EPOLLERR) {
                 if (_error_callback) _error_callback();  //一旦出错，就会释放连接，因此要放到前边调用任意回调
-            }else if (_revents & EPOLLHUP) {
-                if (_event_callback) _event_callback();
+            }
+            if (_revents & EPOLLHUP) {
                 if (_close_callback) _close_callback();
             }
+            if (_event_callback) _event_callback();  //放到事件处理完毕后调用，刷新活跃度               
         }
 };
 
@@ -524,17 +522,20 @@ private:
         _tick = (_tick + 1) % _capacity;
         _wheel[_tick].clear(); // 清空指定位置的数组，就会把数组中保存的所有管理定时器对象shared_ptr释放掉
     }
-    void ReadTimer() {
+    uint64_t ReadTimer() {
         uint64_t times;
         int ret = read(_timer_fd, &times, 8);
         if (ret < 0) {
             ERR_LOG("READ TIMERFD  FAILED!");
             abort();
         }
+        return times;
     }
     void OnTime() {
-        ReadTimer();
-        RunTimerTask();
+        uint64_t ret = ReadTimer();
+        for (uint64_t i = 0; i < ret; i++) {
+            RunTimerTask();
+        }
     }
     void TimerRefreshInLoop(uint64_t id) {
         // 通过保存的定时器对象的weak_ptr构造一个shared_ptr出来，添加到轮子中
@@ -664,11 +665,8 @@ class EventLoop {
         //用于判断当前线程是否是EventLoop对应的线程  
         bool IsInLoop() { return _thread_id == std::this_thread::get_id(); }
         void AssertInLoop() { assert(IsInLoop()); }
-        //判断将要执行的任务是否处于当前线程中，如果是则执行，不是则压入队列  
+        //将要执行的任务压入队列  
         void RunInLoop(const Functor &cb) {
-            if (IsInLoop()) {
-                return cb();
-            }
             return QueueInLoop(cb);
         }
         //将操作压入任务池
@@ -870,14 +868,14 @@ class Connection : public std::enable_shared_from_this<Connection> {
                     auto self = shared_from_this();
                     _message_callback(self, &_in_buffer);
                 }
-                return ReleaseInLoop();  //这时候就是实际的关闭释放操作了
+                return Release();  //这时候就是实际的关闭释放操作了
             }
             _out_buffer.MoveReadOffset(ret); //将读偏移向后移动
             if (_out_buffer.ReadAbleSize() == 0) {
                 _channel.DisableWrite(); //没有数据发送了，关闭写事件监控
                 //如果当前是连接待关闭状态，则有数据，发送完数据释放连接，没有数据则直接释放
                 if (_statu == DISCONNECTING) {
-                    return ReleaseInLoop();
+                    return Release();
                 }
             }
         }
@@ -887,7 +885,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 auto self = shared_from_this();
                 _message_callback(self, &_in_buffer);
             }
-            return ReleaseInLoop();
+            return Release();
         }  
         //描述符触发出错事件
         void HandleError() {
@@ -953,7 +951,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
                 }
             }
             if (_out_buffer.ReadAbleSize() == 0) {
-                ReleaseInLoop();
+                Release();
             }
         }
         //启动非活跃连接超时规则
@@ -963,7 +961,7 @@ class Connection : public std::enable_shared_from_this<Connection> {
             //2.如果当前定时销毁任务已经存在，那就刷新延迟一下即可
             if (_loop->HasTimer(_conn_id)) { return _loop->TimerRefresh(_conn_id); }
             //3.如果不存在定时销毁任务，则新增
-            _loop->TimerAdd(_conn_id, sec, std::bind(&Connection::ReleaseInLoop, this));
+            _loop->TimerAdd(_conn_id, sec, std::bind(&Connection::Release, this));
         } 
         void CancelInactiveReleaseInLoop() {
             _enable_inactive_release = false;
@@ -1021,6 +1019,9 @@ class Connection : public std::enable_shared_from_this<Connection> {
         //提供给组件使用者的关闭接口---并不实际关闭，需要判断有没有数据待处理
         void ShutDown() {
             _loop->RunInLoop(std::bind(&Connection::ShutDownInLoop, this));
+        }
+        void Release() {
+            _loop->RunInLoop(std::bind(&Connection::ReleaseInLoop, this));
         }
         //启动非活跃销毁
         void EnableInactiveRelease(int sec) {
