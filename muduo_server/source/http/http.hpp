@@ -809,7 +809,6 @@ class HttpServer {
                 //3. 请求路由 + 业务处理
                 Route(req, &rsp);
                 //4. 对HttpResponse进行组织发送
-                DBG_LOG("%s", rsp._body);
                 WriteResponse(conn, req, rsp);
                 //5. 重置上下文
                 context->ReSet();
