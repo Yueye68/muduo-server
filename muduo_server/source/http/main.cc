@@ -19,6 +19,7 @@ std::string RequestStr(const HttpRequest &req) {
 // /hello GET路由
 void Hello(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
+	sleep(15);
 }
 // /login POST登录路由
 void Login(const HttpRequest &req, HttpResponse *rsp) {
