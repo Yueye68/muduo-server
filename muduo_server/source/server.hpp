@@ -1104,7 +1104,7 @@ class TcpServer {
             conn->SetClosedCallback(_closed_callback);
             conn->SetConnectedCallback(_connected_callback);
             conn->SetAnyEventCallback(_anyevent_callback);
-            conn->SetSrvClosedCallback(std::bind(&TcpServer::RemoveConnectionInLoop, this, std::placeholders::_1));
+            conn->SetSrvClosedCallback(std::bind(&TcpServer::RemoveConnection, this, std::placeholders::_1));
             if (_enable_inactive_release) conn->EnableInactiveRelease(_timeout);//启动非活跃超时销毁
             conn->Established();
             _conns.insert(std::make_pair(_next_id, conn));
