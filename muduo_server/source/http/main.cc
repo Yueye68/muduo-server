@@ -19,7 +19,6 @@ std::string RequestStr(const HttpRequest &req) {
 // /hello GET路由
 void Hello(const HttpRequest &req, HttpResponse *rsp) {
 	rsp->SetContent(RequestStr(req), "text/plain");
-	sleep(15);
 }
 // /login POST登录路由
 void Login(const HttpRequest &req, HttpResponse *rsp) {
@@ -27,7 +26,8 @@ void Login(const HttpRequest &req, HttpResponse *rsp) {
 }
 // PUT示例路由
 void PutFile(const HttpRequest &req, HttpResponse *rsp) {
-	rsp->SetContent(RequestStr(req), "text/plain");
+	std::string pathname = WWWROOT += req._path;
+	Util::WriteFile(pathname, req._body);
 }
 // DELETE示例路由
 void DelFile(const HttpRequest &req, HttpResponse *rsp) {

@@ -1,4 +1,4 @@
-all:client4
+all:client5
 client:client1.cpp
 	g++ -std=c++17 $^ -o $@
 client:client2.cpp
@@ -7,7 +7,9 @@ client:client3.cpp
 	g++ -std=c++17 $^ -o $@
 client:client4.cpp
 	g++ -std=c++17 $^ -o $@
+client:client5.cpp
+	g++ -std=c++17 $^ -o $@
 
 .PHONY:clean
 clean:
-	rm -f client client4
+	rm -f client client5
